@@ -24,9 +24,19 @@ export function installMockElectronAPI(
       hasCredential: vi.fn().mockResolvedValue(false),
       listPendingConfirms: vi.fn().mockResolvedValue([]),
       syncPlaylist: vi.fn().mockResolvedValue(undefined),
+      userPlaylistsPage: vi
+        .fn()
+        .mockResolvedValue({ items: [], total: 0, fromCache: false }),
+      playlistSongsPage: vi
+        .fn()
+        .mockResolvedValue({ items: [], total: 0, fromCache: false }),
+      playlistSongs: vi.fn().mockResolvedValue({ data: [], fromCache: false }),
+      searchSongs: vi.fn().mockResolvedValue([]),
       onSyncProgress: vi.fn(() => () => {}),
       onSyncStep: vi.fn(() => () => {}),
       onAccountsChanged: vi.fn(() => () => {}),
+      onPlaylistsRefreshed: vi.fn(() => () => {}),
+      onSongsRefreshed: vi.fn(() => () => {}),
     },
     syncHistory: {
       list: vi.fn().mockResolvedValue([]),

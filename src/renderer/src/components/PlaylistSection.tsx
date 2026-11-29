@@ -16,7 +16,7 @@ import { useI18n } from '../i18n';
 import { useSyncRunner } from '../sync/useSyncRunner';
 import { songDupKey } from '../sync/helpers';
 import SongList from './SongList';
-import SongSearchResults from './SongSearchResults';
+import SongSearchPanel from './SongSearchPanel';
 import PlatformLogo from './PlatformLogo';
 import LocalPlaylistPanel from './LocalPlaylistPanel';
 import ProgressBar from './ProgressBar';
@@ -42,8 +42,6 @@ const log = createRendererLogger('renderer.playlist');
 const PLAYLIST_PAGE_SIZE = 200;
 /** 歌曲列表滚动分页大小 */
 const SONG_PAGE_SIZE = 200;
-/** 平台搜索单页大小：QQ 音乐单页上限 20，统一按 20 分页（各平台均支持） */
-const SEARCH_PAGE_SIZE = 20;
 /** 拉取超过该时长未完成：待显示区域提示网络延迟（loading 结束自动复位） */
 const SLOW_FETCH_THRESHOLD_MS = 3_000;
 
@@ -150,19 +148,6 @@ export default function PlaylistSection() {
   const [removingIds, setRemovingIds] = useState<Set<string>>(new Set());
   /** 移除按钮悬浮即时提示（锚点 = 按钮底边中心，Tooltip 挂 body 显示） */
   const [removeTip, setRemoveTip] = useState<{ x: number; y: number; text: string } | null>(null);
-  const [searchInput, setSearchInput] = useState('');
-  /** 搜索面板展开（聚焦输入框展开，点击面板外收起） */
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<PlatformSong[] | null>(null);
-  /** 搜索结果是否还有下一页（返回条数达到单页上限即视为有） */
-  const [searchHasMore, setSearchHasMore] = useState(false);
-  const [searchLoadingMore, setSearchLoadingMore] = useState(false);
-  const [addingIds, setAddingIds] = useState<Set<string>>(new Set());
-  /** 本次会话中已添加成功的搜索歌曲（连同歌单已有歌曲标记「已添加」） */
-  const [addedSongIds, setAddedSongIds] = useState<Set<string>>(new Set());
-  const searchPageRef = useRef(1);
-  const searchLoadingMoreRef = useRef(false);
 
   // platforms 为已连接子集：选中平台 id 在列表中即视为已登录
   const loggedIn = active !== '' && active !== 'local' && platforms.some((p) => p.id === active);
@@ -336,14 +321,8 @@ export default function PlaylistSection() {
       setActiveId(id);
       // 跨歌单切换才显示整区 loading；同歌单重开有缓存兜底，静默返回后经事件行级更新
       if (songsPlaylistIdRef.current !== id) setLoading(true);
-      // 切换歌单时重置管理操作状态与搜索会话
+      // 切换歌单时重置管理操作状态；搜索会话由 SongSearchPanel 的 key={id} 重挂载重置
       setRenamingId(null);
-      setSearchResults(null);
-      setSearchInput('');
-      setSearchHasMore(false);
-      setSearchOpen(false);
-      setAddedSongIds(new Set());
-      searchPageRef.current = 1;
       try {
         // 打开即静默强制重新验证一次（令牌桶约束，桶允许才请求接口）：先缓存兜底展示，
         // 后台验证完成后经事件推送行级更新
@@ -851,16 +830,11 @@ export default function PlaylistSection() {
       await window.electronAPI.platforms.deletePlaylist(active, playlist.id);
       setPlaylists((prev) => prev.filter((p) => p.id !== playlist.id));
       setPlaylistTotal((total) => Math.max(0, total - 1));
-      // 删除的是当前打开的歌单时清空右侧歌曲区
+      // 删除的是当前打开的歌单时清空右侧歌曲区（搜索面板随 activeId 置空自动卸载）
       if (activeId === playlist.id) {
         setSongs([]);
         setSongTotal(0);
         setActiveId(null);
-        setSearchResults(null);
-        setSearchHasMore(false);
-        setSearchOpen(false);
-        setAddedSongIds(new Set());
-        searchPageRef.current = 1;
         songsPlaylistIdRef.current = null;
       }
       setDeleteTarget(null);
@@ -911,89 +885,6 @@ export default function PlaylistSection() {
       setRemovingIds((prev) => {
         const next = new Set(prev);
         for (const id of songIds) next.delete(id);
-        return next;
-      });
-    }
-  };
-
-  const handleSearch = async (page = 1) => {
-    const kw = searchInput.trim();
-    if (!kw) return;
-    const isFirstPage = page === 1;
-    if (isFirstPage) {
-      log.info('playlist.search-songs', '搜索歌曲', { platform: active, keyword: kw });
-      setSearching(true);
-    } else {
-      setSearchLoadingMore(true);
-    }
-    try {
-      const results = await window.electronAPI.platforms.searchSongs(
-        active,
-        kw,
-        SEARCH_PAGE_SIZE,
-        page,
-      );
-      searchPageRef.current = page;
-      setSearchResults((prev) => (isFirstPage ? results : [...(prev ?? []), ...results]));
-      // 返回达到单页上限即视为可能还有下一页（滚动到底继续加载，多余一次空请求无害）
-      setSearchHasMore(results.length === SEARCH_PAGE_SIZE);
-      setSearchOpen(true);
-    } catch (e) {
-      log.error('playlist.search-failed', '搜索歌曲失败', e, { platform: active, keyword: kw });
-      notifyError(e, t('playlist.searchFailedHint'));
-    } finally {
-      setSearching(false);
-      setSearchLoadingMore(false);
-    }
-  };
-
-  /** 滚动接近底部提前加载下一页搜索结果 */
-  const loadMoreSearch = async () => {
-    if (searchLoadingMoreRef.current || !searchHasMore) return;
-    searchLoadingMoreRef.current = true;
-    try {
-      await handleSearch(searchPageRef.current + 1);
-    } finally {
-      searchLoadingMoreRef.current = false;
-    }
-  };
-
-  const handleAddSong = async (song: PlatformSong) => {
-    if (!activeId) return;
-    log.info('playlist.add-song', '添加歌曲到歌单', {
-      platform: active,
-      playlistId: activeId,
-      songId: song.id,
-    });
-    setAddingIds((prev) => new Set(prev).add(song.id));
-    try {
-      await window.electronAPI.platforms.addSongsToPlaylist(active, activeId, [song.id]);
-      // 添加成功：结果行保留并标记「已添加」，不再从结果里移除
-      setAddedSongIds((prev) => new Set(prev).add(song.id));
-      const isNew = !songs.some((s) => s.id === song.id);
-      setSongs((prev) => (isNew ? [...prev, song] : prev));
-      if (isNew) {
-        setSongTotal((total) => total + 1);
-        // 歌单列表卡片数字即时 +1（主进程已标记缓存失效，后台重新验证后以平台数据为准）
-        setPlaylists((prev) =>
-          prev.map((p) =>
-            p.id === activeId && p.songCount !== undefined
-              ? { ...p, songCount: p.songCount + 1 }
-              : p,
-          ),
-        );
-      }
-    } catch (e) {
-      log.error('playlist.add-song-failed', '添加歌曲失败', e, {
-        platform: active,
-        playlistId: activeId,
-        songId: song.id,
-      });
-      notifyError(e, t('playlist.addSongFailed'));
-    } finally {
-      setAddingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(song.id);
         return next;
       });
     }
@@ -1246,64 +1137,31 @@ export default function PlaylistSection() {
               </div>
             )}
             {!loading && activeId && canAddSongs && (
-              <div
-                className="shrink-0 border-b border-outline-variant px-4 py-2"
-                // 点击搜索面板外区域收起（relatedTarget 为焦点去向，仍在容器内则不收起）
-                onBlur={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                    setSearchOpen(false);
+              <SongSearchPanel
+                // key 需与下方 SongList 的 key={activeId} 区分（同父兄弟 key 必须唯一），
+                // 否则 React 复用冲突导致面板被复制/叠加
+                key={`search-${activeId}`}
+                platform={active}
+                playlistId={activeId}
+                existingSongIds={new Set(songs.map((s) => s.id))}
+                encyclopediaSupported={encyclopediaSupported}
+                platformName={activeMeta?.name}
+                onAdded={(song) => {
+                  // 歌单歌曲与计数就地更新（主进程已标记缓存失效，后台重新验证后以平台数据为准）
+                  const isNew = !songs.some((s) => s.id === song.id);
+                  setSongs((prev) => (isNew ? [...prev, song] : prev));
+                  if (isNew) {
+                    setSongTotal((total) => total + 1);
+                    setPlaylists((prev) =>
+                      prev.map((p) =>
+                        p.id === activeId && p.songCount !== undefined
+                          ? { ...p, songCount: p.songCount + 1 }
+                          : p,
+                      ),
+                    );
                   }
                 }}
-              >
-                <div className="flex items-center gap-2">
-                  <span className="flex items-center gap-1 font-label-sm text-label-sm text-on-surface-variant">
-                    <span className="material-symbols-outlined text-sm text-primary">
-                      playlist_add
-                    </span>
-                    {t('playlist.addSongs')}
-                  </span>
-                  <input
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    onFocus={() => setSearchOpen(true)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleSearch();
-                    }}
-                    placeholder={t('playlist.searchPlaceholder')}
-                    disabled={searching}
-                    className="min-w-0 flex-1 rounded-md border border-outline-variant bg-surface px-2 py-1 font-body-md text-body-md text-on-surface outline-none focus:border-primary disabled:opacity-50"
-                  />
-                  <button
-                    onClick={() => void handleSearch()}
-                    disabled={searching || !searchInput.trim()}
-                    className="flex shrink-0 items-center gap-1 rounded-md border border-outline-variant px-2 py-1 font-label-sm text-label-sm text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-primary disabled:opacity-50"
-                  >
-                    <span
-                      className={`material-symbols-outlined text-sm ${searching ? 'animate-spin' : ''}`}
-                    >
-                      {searching ? 'progress_activity' : 'search'}
-                    </span>
-                    {t('playlist.search')}
-                  </button>
-                </div>
-                {searchOpen && searchResults && (
-                  <div className="mt-2">
-                    <SongSearchResults
-                      songs={searchResults}
-                      hasMore={searchHasMore}
-                      loadingMore={searchLoadingMore}
-                      addingIds={addingIds}
-                      addedIds={new Set([...addedSongIds, ...songs.map((s) => s.id)])}
-                      onAdd={(s) => void handleAddSong(s)}
-                      onLoadMore={() => void loadMoreSearch()}
-                      emptyText={t('playlist.noSearchResult')}
-                      encyclopediaPlatform={active === 'local' ? undefined : active}
-                      encyclopediaSupported={encyclopediaSupported}
-                      platformName={activeMeta?.name}
-                    />
-                  </div>
-                )}
-              </div>
+              />
             )}
             {!loading && activeId && (
               <SongList

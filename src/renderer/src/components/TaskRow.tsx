@@ -21,14 +21,24 @@ type Translate = (key: TranslationKey, params?: TranslateParams) => string;
 const RETRYABLE_STATUSES: SyncTaskStatus[] = ['failed', 'interrupted', 'stopped'];
 
 /** 任务状态元数据：图标 / 颜色 / 文案键 一处定义 */
-const STATUS_META: Record<SyncTaskStatus, { icon: string; color: string; labelKey: TranslationKey }> =
-  {
-    running: { icon: 'progress_activity', color: 'text-tertiary', labelKey: 'syncHistory.statusRunning' },
-    done: { icon: 'check_circle', color: 'text-primary', labelKey: 'syncHistory.statusDone' },
-    interrupted: { icon: 'pause_circle', color: 'text-secondary', labelKey: 'syncHistory.statusInterrupted' },
-    stopped: { icon: 'stop_circle', color: 'text-secondary', labelKey: 'syncHistory.statusStopped' },
-    failed: { icon: 'error_outline', color: 'text-error', labelKey: 'syncHistory.statusFailed' },
-  };
+const STATUS_META: Record<
+  SyncTaskStatus,
+  { icon: string; color: string; labelKey: TranslationKey }
+> = {
+  running: {
+    icon: 'progress_activity',
+    color: 'text-tertiary',
+    labelKey: 'syncHistory.statusRunning',
+  },
+  done: { icon: 'check_circle', color: 'text-primary', labelKey: 'syncHistory.statusDone' },
+  interrupted: {
+    icon: 'pause_circle',
+    color: 'text-secondary',
+    labelKey: 'syncHistory.statusInterrupted',
+  },
+  stopped: { icon: 'stop_circle', color: 'text-secondary', labelKey: 'syncHistory.statusStopped' },
+  failed: { icon: 'error_outline', color: 'text-error', labelKey: 'syncHistory.statusFailed' },
+};
 
 /**
  * 任务时间显示：优先按精确时间戳（绝对时间）实时格式化——
@@ -326,10 +336,7 @@ export default function TaskRow({
                 : syncSourceLabel(task.source, t)}
             </span>
             <span className="material-symbols-outlined text-sm text-outline">arrow_forward</span>
-            <span
-              className="flex items-center gap-1"
-              title={target?.name ?? task.targetPlatform}
-            >
+            <span className="flex items-center gap-1" title={target?.name ?? task.targetPlatform}>
               <PlatformLogo
                 platform={task.targetPlatform}
                 name={target?.name ?? task.targetPlatform}
@@ -398,8 +405,7 @@ export default function TaskRow({
             {counts.failed > 0 && (
               <>
                 {' '}
-                {t('syncHistory.failedCount')}{' '}
-                <span className="text-error">{counts.failed}</span>
+                {t('syncHistory.failedCount')} <span className="text-error">{counts.failed}</span>
               </>
             )}
           </span>

@@ -49,7 +49,6 @@ function FilterChip({
   );
 }
 
-
 export default function SyncHistory() {
   const { t } = useI18n();
   // 共享状态经 appStore 订阅：任务表、可介入任务、待确认数（单行展示由 TaskRow 自订阅）
