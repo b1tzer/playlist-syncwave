@@ -118,6 +118,22 @@ export default function SongList({
   } | null>(null);
   /** 拖拽结束后同一行释放会触发 click，抑制一次避免撤销框选 */
   const suppressClickRef = useRef(false);
+  /** 抑制解除定时器句柄：统一登记，卸载时清理 */
+  const suppressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressClickSoon = () => {
+    suppressClickRef.current = true;
+    if (suppressTimerRef.current !== null) clearTimeout(suppressTimerRef.current);
+    suppressTimerRef.current = setTimeout(() => {
+      suppressClickRef.current = false;
+      suppressTimerRef.current = null;
+    }, 0);
+  };
+  useEffect(
+    () => () => {
+      if (suppressTimerRef.current !== null) clearTimeout(suppressTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!selectable) return;
@@ -133,12 +149,7 @@ export default function SongList({
     const onUp = () => {
       const wasDrag = dragRef.current?.moved ?? false;
       dragRef.current = null;
-      if (wasDrag) {
-        suppressClickRef.current = true;
-        setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 0);
-      }
+      if (wasDrag) suppressClickSoon();
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -178,10 +189,7 @@ export default function SongList({
     // 百科面板打开时：本次点击只关闭面板（window mousedown 冒泡触发），
     // 不进入选择/框选流程——抑制随后的 click，避免「关闭面板的同时选中了歌曲」
     if (encyclopedia) {
-      suppressClickRef.current = true;
-      setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 0);
+      suppressClickSoon();
       return;
     }
     dragRef.current = { anchorId: song.id, startX: e.clientX, startY: e.clientY, moved: false };

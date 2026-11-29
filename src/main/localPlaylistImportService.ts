@@ -3,19 +3,13 @@ import type { PlatformPlaylist, PlatformSong } from '@core/models/platform';
 import { asObject, pickString } from '../platforms/json';
 import { getPlatform, resolveAdapter } from './platformRegistry';
 import { syncPlatformPlaylistToLocal } from './localPlaylistService';
+import { withTimeout } from './withTimeout';
 
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_EXPORT_SONGS = 10_000;
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('请求超时，请稍后重试')), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
-}
+/** 导出拉取超时统一文案：与平台歌单加载（main/index.ts）保持一致 */
+const FETCH_TIMEOUT_ERROR = () => new Error('请求超时，请稍后重试');
 
 /**
  * 把平台歌单完整导出为本地歌单：保留来源定位字段与每首歌的平台 id / 次级唯一标识，
@@ -41,6 +35,7 @@ export async function importPlatformPlaylistToLocal(
   const songs = await withTimeout(
     adapter.getPlaylistSongs(credential, playlistId),
     FETCH_TIMEOUT_MS,
+    FETCH_TIMEOUT_ERROR,
   );
   if (songs.length === 0) throw new Error('所选歌单没有歌曲可导出');
   if (songs.length > MAX_EXPORT_SONGS) throw new Error('歌单歌曲过多，暂不支持导出');

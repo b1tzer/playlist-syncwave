@@ -62,8 +62,12 @@ export default function LoginSection() {
         .then((has) => {
           if (!cancelled) setHadCredential((prev) => ({ ...prev, [p.id]: has }));
         })
-        .catch(() => {
-          // 查询失败按未登录处理（灰色中性态）
+        .catch((e) => {
+          // 查询失败按未登录处理（灰色中性态），仅记录 debug 日志便于排查
+          log.debug('login.has-credential-failed', '凭证查询失败，按未登录显示', {
+            platform: p.id,
+            message: e instanceof Error ? e.message : String(e),
+          });
         });
     }
     return () => {

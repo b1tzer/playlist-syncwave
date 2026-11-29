@@ -155,8 +155,7 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
 
     /** 按 id 查询单条任务（不存在返回 null） */
     getTask(id: string): SyncTaskRecord | null {
-      const row = db.prepare('SELECT * FROM sync_tasks WHERE id = ?').get(id) as unknown as
-        TaskRow | undefined;
+      const row = db.prepare('SELECT * FROM sync_tasks WHERE id = ?').get(id) as TaskRow | undefined;
       return row ? rowToTask(row) : null;
     },
 
@@ -167,7 +166,7 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
     listTasks(): SyncTaskRecord[] {
       const rows = db
         .prepare('SELECT * FROM sync_tasks ORDER BY created_at_ms DESC, created_at DESC')
-        .all() as unknown as TaskRow[];
+        .all() as TaskRow[];
       return rows.map(rowToTask);
     },
 
@@ -196,7 +195,7 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
       const staleIds = (
         db
           .prepare('SELECT id FROM sync_tasks WHERE status = ?')
-          .all('running') as unknown as Array<{ id: string }>
+          .all('running') as Array<{ id: string }>
       )
         .map((row) => row.id)
         .filter((id) => !activeTaskIds.has(id));

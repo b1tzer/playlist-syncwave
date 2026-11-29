@@ -7,6 +7,11 @@ const log = createRendererLogger('renderer.app');
 
 export type View = 'create' | 'playlists' | 'sync' | 'accounts' | 'settings';
 
+/** 平台登录态查询失败后的重试延迟：网络抖动下 3 秒后自动纠正一次 */
+const PLATFORM_STATUS_RETRY_MS = 3000;
+/** 重试定时器句柄登记：回调执行后移除，保持可统一清理、不随重复 init 堆积 */
+const statusRetryTimers = new Set<ReturnType<typeof setTimeout>>();
+
 /** 同步任务终态：本地已收敛为终态时，忽略主进程迟到的 running 快照回滚 */
 const TERMINAL_STATUSES: ReadonlySet<SyncTaskStatus> = new Set([
   'done',
@@ -142,8 +147,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
                 message: e instanceof Error ? e.message : String(e),
               });
               set((s) => ({ accounts: { ...s.accounts, [p.id]: null } }));
-              // 查询失败多为网络抖动：3 秒后重试一次，网络恢复后自动纠正显示
-              setTimeout(() => {
+              // 查询失败多为网络抖动：稍后重试一次，网络恢复后自动纠正显示
+              const timer = setTimeout(() => {
+                statusRetryTimers.delete(timer);
                 window.electronAPI.platforms
                   .loginStatus(p.id)
                   .then((account) => {
@@ -154,7 +160,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
                       platform: p.id,
                     });
                   });
-              }, 3000);
+              }, PLATFORM_STATUS_RETRY_MS);
+              statusRetryTimers.add(timer);
             });
         }
       })
@@ -327,11 +334,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
 /**
  * 已连接账号的平台：未配置的平台只出现在「账号管理」页。
  * accounts 三态语义：undefined = 登录态尚未查询（加载中）、null = 确认未连接、
- * PlatformAccount = 已连接。用 `!= null` 同时排除未查询与未连接，避免加载竞态
+ * PlatformAccount = 已连接。显式同时排除未查询与未连接，避免加载竞态
  * 把未查询完成的平台误显示为可用。
  */
 export const selectConfiguredPlatforms = (s: AppState): PlatformMeta[] =>
-  s.platforms.filter((p) => s.accounts[p.id] != null);
+  s.platforms.filter(
+    (p) => s.accounts[p.id] !== null && s.accounts[p.id] !== undefined,
+  );
 
 export const selectRunningTasksCount = (s: AppState): number =>
   s.tasks.filter((t) => t.status === 'running').length;

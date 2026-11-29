@@ -55,7 +55,7 @@ CREATE INDEX IF NOT EXISTS idx_encyclopedia_mappings_lookup
           `SELECT * FROM encyclopedia_entity_mappings
            WHERE platform = ? AND kind = ? AND name = ?`,
         )
-        .get(platform, kind, name) as unknown as MappingRow | undefined;
+        .get(platform, kind, name) as MappingRow | undefined;
       return row ? rowToMapping(row) : null;
     },
 

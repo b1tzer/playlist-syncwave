@@ -282,7 +282,7 @@ export class MiguAdapter extends BasePlatformAdapter {
       };
     } catch (e) {
       // 网络异常继续上抛；凭证失效按未登录处理
-      if (e instanceof Error && e.message.includes('(000000)') === false && isAuthFailure(e)) {
+      if (e instanceof Error && !e.message.includes('(000000)') && isAuthFailure(e)) {
         return {};
       }
       throw e;

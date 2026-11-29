@@ -41,9 +41,7 @@ function migrateLegacyHistory(db: SqliteDb): void {
       readonly: true,
     }) as SqliteDb;
     try {
-      const rows = legacy.prepare('SELECT * FROM sync_tasks').all() as unknown as Array<
-        Record<string, unknown>
-      >;
+      const rows = legacy.prepare('SELECT * FROM sync_tasks').all() as Array<Record<string, unknown>>;
       if (rows.length > 0) {
         const insert = db.prepare(
           `INSERT OR IGNORE INTO sync_tasks

@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS playlist_song_meta (
         schemaVersion !== undefined && !schemaMatches(`playlists:${platform}`, schemaVersion);
       const rows = db
         .prepare('SELECT * FROM playlist_cache WHERE platform = ? ORDER BY rowid')
-        .all(platform) as unknown as PlaylistRow[];
+        .all(platform) as PlaylistRow[];
       if (rows.length === 0) return null;
       const updatedAt = versionMismatch
         ? 0
@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS playlist_song_meta (
         .prepare(
           'SELECT * FROM playlist_song_cache WHERE platform = ? AND playlist_id = ? ORDER BY rowid',
         )
-        .all(platform, playlistId) as unknown as SongRow[];
+        .all(platform, playlistId) as SongRow[];
       if (rows.length === 0) return null;
       const meta = db
         .prepare('SELECT updated_at FROM playlist_song_meta WHERE platform = ? AND playlist_id = ?')

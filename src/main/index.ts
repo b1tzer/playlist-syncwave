@@ -26,6 +26,7 @@ import {
 } from './settingsService';
 import { restoreProxy, getProxySetting, setProxySetting, testProxy } from './proxy';
 import { applySecurityHeaders } from './security';
+import { withTimeout as withTimeoutCore } from './withTimeout';
 import { saveConfirmedMapping, clearMappings, mappingStats } from './mappingService';
 import {
   pendingSyncs,
@@ -651,7 +652,7 @@ ipcMain.handle('platform:login-status', (_event, platform: string) =>
 
 /** 是否存有凭证（不校验有效性）：区分「从未登录」与「曾登录但凭证失效」，供账号页三态红绿灯 */
 ipcMain.handle('platform:has-credential', (_event, platform: string) => {
-  return getPlatform(platform).getCredential() != null;
+  return getPlatform(platform).getCredential() !== null;
 });
 
 ipcMain.handle('platform:logout', (_event, platform: string) =>
@@ -752,18 +753,17 @@ ipcMain.handle(
 /** 缓存全量切片出 offset/limit 一页，供渲染层滚动分页使用 */
 function slicePage<T>(data: T[], offset: number, limit: number) {
   const from = Math.max(0, Math.floor(Number(offset) || 0));
-  const size = Math.min(200, Math.max(1, Math.floor(Number(limit) || 200)));
+  // 显式 limit=0 表示取 0 条（空页），不能像 NaN/undefined 一样回退 200
+  const rawLimit = Number(limit);
+  const size = Math.min(200, Math.max(0, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 200));
   return { items: data.slice(from, from + size), total: data.length };
 }
 
 /** 歌单数据拉取超时：平台接口永久挂起时转为错误，渲染层 toast 提示而非一直 loading */
 const PLAYLIST_FETCH_TIMEOUT_MS = 30_000;
+/** 统一超时包装（withTimeout.ts）的用户可见文案变体：歌单加载超时提示「请稍后重试」 */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('请求超时，请稍后重试')), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  return withTimeoutCore(promise, ms, () => new Error('请求超时，请稍后重试'));
 }
 
 ipcMain.handle(

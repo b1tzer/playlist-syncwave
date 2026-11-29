@@ -75,7 +75,7 @@ CREATE INDEX IF NOT EXISTS idx_mappings_lookup
            WHERE platform = ? AND query_title = ? AND query_artist = ?
            ORDER BY confirmed DESC, score DESC`,
         )
-        .all(platform, query.title, query.artist ?? '') as unknown as MappingRow[];
+        .all(platform, query.title, query.artist ?? '') as MappingRow[];
       return rows.map(rowToMapping);
     },
 
@@ -128,7 +128,7 @@ CREATE INDEX IF NOT EXISTS idx_mappings_lookup
           `SELECT platform, COUNT(*) AS count, SUM(confirmed) AS confirmed
            FROM song_mappings GROUP BY platform`,
         )
-        .all() as unknown as Array<{ platform: string; count: number; confirmed: number }>;
+        .all() as Array<{ platform: string; count: number; confirmed: number }>;
     },
 
     clearPlatform(platform: string): void {

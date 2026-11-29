@@ -319,7 +319,10 @@ export class NeteaseAdapter extends BasePlatformAdapter {
       const body = asObject(res.body);
       const list = asArray(body.playlist);
       raw.push(...list.map((p) => asObject(p)));
-      if (body.more === false || list.length < pageSize) break;
+      // more 兼容布尔/数字两种上游语义（与 QQ 侧一致）：非显式 true 即视为没有更多，
+      // 避免上游返回 0/"false"/缺字段且恰好满页时拉到 50 页上限
+      const more = body.more === true || Number(body.more) === 1;
+      if (!more || list.length < pageSize) break;
     }
     return (
       raw

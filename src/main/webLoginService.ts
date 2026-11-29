@@ -343,9 +343,15 @@ export async function beginOAuthLogin(
     const resolveOnce = (value: string | null) => {
       if (resolved) return;
       resolved = true;
+      clearTimeout(timer);
       if (!win.isDestroyed()) win.destroy();
       resolve(value);
     };
+    // 超时定时器在 resolveOnce 中统一清理：窗口关闭/回调完成后再触发只会空跑一次 log
+    const timer = setTimeout(() => {
+      log.warn('login.oauth.timeout', 'OAuth 登录超时');
+      resolveOnce(null);
+    }, LOGIN_TIMEOUT_MS);
 
     win.on('closed', () => resolveOnce(null));
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -369,11 +375,6 @@ export async function beginOAuthLogin(
         resolveOnce(null);
       }
     });
-
-    setTimeout(() => {
-      log.warn('login.oauth.timeout', 'OAuth 登录超时');
-      resolveOnce(null);
-    }, LOGIN_TIMEOUT_MS);
 
     log.info('login.oauth.start', '打开 OAuth 授权窗口', { loginUrl, redirectUri });
     void win.loadURL(loginUrl).catch((e: unknown) => {

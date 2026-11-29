@@ -191,11 +191,21 @@ export default function SettingsView() {
   };
 
   // --- 滑块防抖回写（恢复完成前不触发） ---
+  // 回写失败必须让用户知道：滑块已动但值未持久化，静默吞掉会让用户误以为已保存
+  const notifySettingSaveFailed = (e: unknown, key: string) => {
+    log.warn('settings.save-failed', '同步参数保存失败', {
+      key,
+      message: e instanceof Error ? e.message : String(e),
+    });
+    notifyError(e, t('settings.saveFailed'));
+  };
 
   useEffect(() => {
     if (!restoredRef.current) return;
     const id = setTimeout(() => {
-      window.electronAPI.settings.set('syncRetries', syncRetries).catch(() => {});
+      window.electronAPI.settings
+        .set('syncRetries', syncRetries)
+        .catch((e) => notifySettingSaveFailed(e, 'syncRetries'));
     }, 350);
     return () => clearTimeout(id);
   }, [syncRetries]);
@@ -203,7 +213,9 @@ export default function SettingsView() {
   useEffect(() => {
     if (!restoredRef.current) return;
     const id = setTimeout(() => {
-      window.electronAPI.settings.set('syncSearchInterval', syncInterval).catch(() => {});
+      window.electronAPI.settings
+        .set('syncSearchInterval', syncInterval)
+        .catch((e) => notifySettingSaveFailed(e, 'syncSearchInterval'));
     }, 350);
     return () => clearTimeout(id);
   }, [syncInterval]);

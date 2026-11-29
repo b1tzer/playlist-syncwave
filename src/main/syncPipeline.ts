@@ -20,6 +20,7 @@ import { getPlatform, resolveAdapter } from './platformRegistry';
 import { findMappings, saveAutoMapping } from './mappingService';
 import { deriveTaskCounts, markTaskDetailFailed } from '@core/sync/taskStats';
 import { getDatabase } from './appDatabase';
+import { withTimeout as withTimeoutCore } from './withTimeout';
 import { getSetting, syncTuning } from './settingsService';
 import { isUserReadableMessage, normalizeIpcError } from '@core/ipcError';
 import { notifySyncResult, notifySyncStopped } from './notifications';
@@ -103,14 +104,16 @@ export function activeSyncTaskIds(): Set<string> {
 const SEARCH_TIMEOUT_MS = 15_000;
 /** 建单/批量写入超时：批量操作平台端处理较慢，保留宽松上限 */
 const MUTATION_TIMEOUT_MS = 60_000;
+/**
+ * 统一超时包装（withTimeout.ts）的同步引擎变体：超时错误包装成 SearchError(retryable)，
+ * 供退避重试链路识别，不与其他调用方的通用文案混用。
+ */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new SearchError(`请求超时（${Math.round(ms / 1000)}s），已放弃等待`, true));
-    }, ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  return withTimeoutCore(
+    promise,
+    ms,
+    (m) => new SearchError(`请求超时（${Math.round(m / 1000)}s），已放弃等待`, true),
+  );
 }
 
 /** 引擎中止后收敛为 stopped 报告（已完成部分保留，渲染层据此归因任务状态） */

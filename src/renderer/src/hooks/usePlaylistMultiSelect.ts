@@ -20,6 +20,8 @@ export function usePlaylistMultiSelect(orderedIds: string[]) {
   idsRef.current = orderedIds;
 
   useEffect(() => {
+    // 拖拽抑制的解除定时器：登记句柄，卸载时清理，避免卸载后仍触发 ref 回写
+    let suppressTimer: ReturnType<typeof setTimeout> | null = null;
     const onMove = (e: MouseEvent) => {
       const drag = dragRef.current;
       if (!drag || drag.moved) return;
@@ -33,8 +35,10 @@ export function usePlaylistMultiSelect(orderedIds: string[]) {
       dragRef.current = null;
       if (wasDrag) {
         suppressClickRef.current = true;
-        setTimeout(() => {
+        if (suppressTimer !== null) clearTimeout(suppressTimer);
+        suppressTimer = setTimeout(() => {
           suppressClickRef.current = false;
+          suppressTimer = null;
         }, 0);
       }
     };
@@ -43,6 +47,7 @@ export function usePlaylistMultiSelect(orderedIds: string[]) {
     return () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (suppressTimer !== null) clearTimeout(suppressTimer);
     };
   }, []);
 
