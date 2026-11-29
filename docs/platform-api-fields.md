@@ -1452,11 +1452,11 @@
 |---|---|
 | `GET https://app.c.nf.migu.cn/bmw/search/song/v1.0?pageNo=<n>&text=<kw>` | ✅ 实测。响应外层 `code=000000` 成功；`data.items[].song`：`contentId`、`songId`、`songName`、`singerList[{id,name,img}]`、`album`、`albumId`、`duration`（秒）、`img1/img2/img3`（相对路径）、`copyrightId`；分页经 `data.hasNext` |
 
-### 6.5 歌单（写，📐 社区库清单，待真机实测）
+### 6.5 歌单（写，📐 社区库清单；建单 2026-11-29 真机实测）
 
 | 接口 | 请求体 | 说明 |
 |---|---|---|
-| `POST /pc/open/api/music-list/add/v2.0` | `{ title, channel: '23', type: 'self_build' }` | 创建；响应 id 宽松解析 `data.id/musicListId` |
+| `POST /pc/open/api/music-list/add/v2.0` | `{ title, channel: '23', type: 'self_build' }` | 创建；✅ 实测 HTTP 成功（code=000000）但响应**未携带可解析的 id**（歌单实际已创建，同名重试报 100001「歌单名称已存在」）；适配器解析不到 id 时回读歌单列表按名称兜底找回 id，800ms 后重试一次，仍未找到才报错 |
 | `POST /pc/user/api/add-music-list-song/v1.0` | `{ id: <playlistId>, contentIds: [<contentId>] }` | 追加曲目，每批 ≤100 |
 | `POST /pc/user/h5-import-musiclist/v1.0` | `{ title, channel: '23', id, songflag: '0' }` | 重命名（与删歌同端点，`songflag` 区分） |
 | `POST /pc/user/h5-import-musiclist/v1.0` | `{ channel: '23', songflag: '2', contentId, id }` | 移除歌曲（单曲调用，逐个删除） |

@@ -219,6 +219,77 @@ describe('MiguAdapter — H5 接口', () => {
     expect(delCall?.body).toMatchObject({ contentId: 'c1', id: 'new-list-1' })
   })
 
+  it('建单：响应无 id（真机实测歌单实际已创建）→ 回读列表按名称找回 id', async () => {
+    const { handler } = makeHandler((_method, url) => {
+      if (url.pathname === '/pc/open/api/music-list/add/v2.0') {
+        // 实测：HTTP 成功但响应不携带可解析的 id
+        return json({ code: '000000', data: {} })
+      }
+      if (url.pathname === '/user/h5/my-music-list/v1.0') {
+        return json({
+          code: '000000',
+          data: { list: [{ musicListId: 'fallback-1', title: '新歌单' }] },
+        })
+      }
+      return json({ code: '000000' })
+    })
+    const adapter = new MiguAdapter(handler, {})
+    await expect(adapter.createPlaylist('pacm-1', '新歌单')).resolves.toBe('fallback-1')
+  })
+
+  it('建单：首次回读未找到 → 延迟重试一次找回 id', async () => {
+    vi.useFakeTimers()
+    try {
+      let listCalls = 0
+      const { handler } = makeHandler((_method, url) => {
+        if (url.pathname === '/pc/open/api/music-list/add/v2.0') {
+          return json({ code: '000000', data: {} })
+        }
+        if (url.pathname === '/user/h5/my-music-list/v1.0') {
+          listCalls += 1
+          // 平台列表秒级同步延迟：第一次为空，第二次可见
+          if (listCalls === 1) return json({ code: '000000', data: { list: [] } })
+          return json({
+            code: '000000',
+            data: { list: [{ musicListId: 'fallback-2', title: '新歌单' }] },
+          })
+        }
+        return json({ code: '000000' })
+      })
+      const adapter = new MiguAdapter(handler, {})
+      const pending = adapter.createPlaylist('pacm-1', '新歌单')
+      // 断言先挂载，避免 advanceTimers 触发 reject 时产生未处理的拒绝
+      const assertion = expect(pending).resolves.toBe('fallback-2')
+      await vi.advanceTimersByTimeAsync(800)
+      await assertion
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('建单：响应无 id 且回读两次未找到 → 报创建失败', async () => {
+    vi.useFakeTimers()
+    try {
+      const { handler } = makeHandler((_method, url) => {
+        if (url.pathname === '/pc/open/api/music-list/add/v2.0') {
+          return json({ code: '000000', data: {} })
+        }
+        if (url.pathname === '/user/h5/my-music-list/v1.0') {
+          return json({ code: '000000', data: { list: [] } })
+        }
+        return json({ code: '000000' })
+      })
+      const adapter = new MiguAdapter(handler, {})
+      const pending = adapter.createPlaylist('pacm-1', '新歌单')
+      // 断言先挂载，避免 advanceTimers 触发 reject 时产生未处理的拒绝
+      const assertion = expect(pending).rejects.toThrow('创建歌单失败')
+      await vi.advanceTimersByTimeAsync(800)
+      await assertion
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('token 轮换：响应 Set-Cookie 新 pacmtoken → keepAlive 返回续期凭证', async () => {
     const { handler } = makeHandler((_method, url) => {
       if (url.pathname === '/mgateway/api/checkPacMtoken') return json({ code: '000000' })
