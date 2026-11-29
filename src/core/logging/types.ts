@@ -4,15 +4,15 @@
  * 保证各平台（macOS/Windows/Linux）与各音乐平台适配器输出一致的日志结构。
  */
 
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 /** 日志产生的运行环境 */
-export type LogProcess = 'main' | 'renderer' | 'test'
+export type LogProcess = 'main' | 'renderer' | 'test';
 
 export interface LogErrorInfo {
-  name: string
-  message: string
-  stack?: string
+  name: string;
+  message: string;
+  stack?: string;
 }
 
 /**
@@ -29,30 +29,30 @@ export interface LogErrorInfo {
  * - process/platform/appVersion：运行环境信息
  */
 export interface LogEntry {
-  timestamp: string
-  level: LogLevel
-  module: string
-  event: string
-  message: string
-  context?: Record<string, unknown>
-  durationMs?: number
-  error?: LogErrorInfo
-  process: LogProcess
+  timestamp: string;
+  level: LogLevel;
+  module: string;
+  event: string;
+  message: string;
+  context?: Record<string, unknown>;
+  durationMs?: number;
+  error?: LogErrorInfo;
+  process: LogProcess;
   /** 操作系统平台：darwin / win32 / linux */
-  platform?: string
+  platform?: string;
   /** 应用版本号 */
-  appVersion?: string
+  appVersion?: string;
 }
 
-export type LogContext = Record<string, unknown>
+export type LogContext = Record<string, unknown>;
 
 export interface Logger {
-  debug(event: string, message: string, context?: LogContext): void
-  info(event: string, message: string, context?: LogContext): void
-  warn(event: string, message: string, context?: LogContext): void
-  error(event: string, message: string, error?: unknown, context?: LogContext): void
+  debug(event: string, message: string, context?: LogContext): void;
+  info(event: string, message: string, context?: LogContext): void;
+  warn(event: string, message: string, context?: LogContext): void;
+  error(event: string, message: string, error?: unknown, context?: LogContext): void;
   /** 派生带固定上下文的子 logger */
-  child(context: LogContext): Logger
+  child(context: LogContext): Logger;
   /**
    * 包裹异步操作：记录开始（debug）、完成（默认 info+耗时）与失败（error+耗时）。
    * completeLevel 用于高频轮询类操作，避免 info 日志刷屏。
@@ -62,22 +62,22 @@ export interface Logger {
     task: () => Promise<T>,
     context?: LogContext,
     completeLevel?: LogLevel,
-  ): Promise<T>
+  ): Promise<T>;
 }
 
 export interface LogTransport {
-  readonly name: string
-  write(entry: LogEntry): void
-  flush?(): void | Promise<void>
+  readonly name: string;
+  write(entry: LogEntry): void;
+  flush?(): void | Promise<void>;
 }
 
 export interface LoggerOptions {
-  module: string
+  module: string;
   /** 低于该级别的日志被丢弃，默认 'info' */
-  level?: LogLevel
-  process?: LogProcess
+  level?: LogLevel;
+  process?: LogProcess;
   /** 每条日志都会携带的基础上下文（如 platform、appVersion） */
-  baseContext?: LogContext
+  baseContext?: LogContext;
   /** 输出通道；缺省时使用全局默认传输或自动控制台 */
-  transports?: LogTransport[]
+  transports?: LogTransport[];
 }

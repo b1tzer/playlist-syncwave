@@ -1,13 +1,13 @@
-import { useState, type ReactNode } from "react";
-import { createRendererLogger } from "../logging/rendererLogger";
-import { useI18n } from "../i18n";
-import { failedDetailLines, formatDuration } from "../sync/helpers";
-import { deriveTaskCounts } from "@core/sync/taskStats";
-import { userFacingErrorMessage } from "../utils/ipcError";
-import { useAppStore } from "../stores/appStore";
-import CoverImage from "./CoverImage";
+import { useState, type ReactNode } from 'react';
+import { createRendererLogger } from '../logging/rendererLogger';
+import { useI18n } from '../i18n';
+import { failedDetailLines, formatDuration } from '../sync/helpers';
+import { deriveTaskCounts } from '@core/sync/taskStats';
+import { userFacingErrorMessage } from '../utils/ipcError';
+import { useAppStore } from '../stores/appStore';
+import CoverImage from './CoverImage';
 
-const log = createRendererLogger("renderer.confirm-dialog");
+const log = createRendererLogger('renderer.confirm-dialog');
 
 /**
  * 候选版本展示模板：弹窗渲染所需的固定参数（字段缺省为空，模板不变）。
@@ -85,9 +85,7 @@ function HighlightArtist({
           .filter(Boolean)
           .map((part) => {
             const idx = lower.indexOf(part.toLocaleLowerCase());
-            return idx === -1
-              ? null
-              : ([idx, idx + part.length] as [number, number]);
+            return idx === -1 ? null : ([idx, idx + part.length] as [number, number]);
           })
           .filter((r): r is [number, number] => r !== null);
   if (ranges.length === 0) return <>{text}</>;
@@ -130,8 +128,8 @@ function CandidateCard({
       onClick={() => onPick(candidate.id)}
       className={`flex w-full items-center gap-3 rounded-lg border p-2.5 text-left transition-colors ${
         selected
-          ? "border-primary bg-primary/10"
-          : "border-outline-variant bg-surface-container-lowest hover:border-primary"
+          ? 'border-primary bg-primary/10'
+          : 'border-outline-variant bg-surface-container-lowest hover:border-primary'
       }`}
     >
       <CoverImage
@@ -168,9 +166,7 @@ function CandidateCard({
         </span>
       )}
       {selected && (
-        <span className="material-symbols-outlined shrink-0 text-primary">
-          check_circle
-        </span>
+        <span className="material-symbols-outlined shrink-0 text-primary">check_circle</span>
       )}
     </button>
   );
@@ -207,9 +203,7 @@ export default function ConfirmSyncDialog() {
   const choice = choices[Math.min(current, total - 1)];
   const skippedThis = skips[current] === true;
   // 每首歌都已选定或已跳过时，才允许确认创建歌单
-  const allDecided = choices.every(
-    (_, i) => selections[i] !== undefined || skips[i] === true,
-  );
+  const allDecided = choices.every((_, i) => selections[i] !== undefined || skips[i] === true);
 
   // 目标歌曲模板（固定参数，供高亮比对与展示）
   const target: TargetTrackTemplate = {
@@ -218,7 +212,7 @@ export default function ConfirmSyncDialog() {
   };
 
   const handlePick = (songId: string) => {
-    log.info("confirm.pick", "选择候选版本", {
+    log.info('confirm.pick', '选择候选版本', {
       title: choice.query.title,
       songId,
     });
@@ -229,7 +223,7 @@ export default function ConfirmSyncDialog() {
 
   /** 跳过当前这首：明确放弃该歌，不写入任何版本 */
   const handleSkip = () => {
-    log.info("confirm.skip", "跳过当前歌曲", {
+    log.info('confirm.skip', '跳过当前歌曲', {
       title: choice.query.title,
       index: current,
     });
@@ -238,7 +232,7 @@ export default function ConfirmSyncDialog() {
   };
 
   const handlePrevious = () => {
-    log.debug("confirm.previous", "回看上一首", { index: current });
+    log.debug('confirm.previous', '回看上一首', { index: current });
     setCurrent((c) => Math.max(0, c - 1));
   };
 
@@ -258,35 +252,33 @@ export default function ConfirmSyncDialog() {
     // 每首歌要么选定一个版本、要么显式跳过；未决的 choice 阻止确认
     const sel = choices
       .map((_, i) => {
-        if (skips[i]) return { choiceIndex: i, songId: "", skipped: true };
+        if (skips[i]) return { choiceIndex: i, songId: '', skipped: true };
         const songId = selections[i];
-        return typeof songId === "string" ? { choiceIndex: i, songId } : null;
+        return typeof songId === 'string' ? { choiceIndex: i, songId } : null;
       })
-      .filter(
-        (s): s is { choiceIndex: number; songId: string; skipped?: boolean } => s !== null,
-      );
+      .filter((s): s is { choiceIndex: number; songId: string; skipped?: boolean } => s !== null);
     if (sel.length < choices.length) return;
 
-    log.info("sync.confirm", "确认手动选择并继续同步", {
+    log.info('sync.confirm', '确认手动选择并继续同步', {
       targetPlatform: target,
       selections: sel.length,
     });
     setConfirming(true);
     try {
       const rep = await window.electronAPI.platforms.confirmSync(target, syncTaskId, sel);
-      log.info("sync.confirm-done", "确认同步完成", {
+      log.info('sync.confirm-done', '确认同步完成', {
         targetPlatform: target,
         playlistId: rep.playlistId,
         added: rep.added,
         failed: rep.failed.length,
       });
 
-      if (rep.status === "stopped") {
+      if (rep.status === 'stopped') {
         // 确认后的写入被用户停止：任务归为 stopped，弹窗关闭（结果由任务中心原地更新任务卡）
         const { task } = activeSession;
         upsertTask({
           ...task,
-          status: "stopped",
+          status: 'stopped',
           added: rep.added,
           failed: rep.failed.length,
           progress: 1,
@@ -299,7 +291,7 @@ export default function ConfirmSyncDialog() {
       }
 
       // 先建单流程：歌单已创建即为成功；空歌单（0 写入）如实提示，不再虚报失败
-      const ok = rep.playlistId !== "";
+      const ok = rep.playlistId !== '';
       const { task } = activeSession;
       // 终态计数以最终明细为权威口径：行摘要与展开明细永远一致
       const counts = deriveTaskCounts(rep.items, {
@@ -309,7 +301,7 @@ export default function ConfirmSyncDialog() {
       upsertTask({
         ...task,
         name: rep.playlistName,
-        status: ok ? "done" : "failed",
+        status: ok ? 'done' : 'failed',
         total: rep.total,
         added: counts.added,
         failed: counts.failed,
@@ -321,15 +313,15 @@ export default function ConfirmSyncDialog() {
       // 写入完成后直接关闭确认弹窗，结果由任务中心在任务卡上原地更新呈现
       resetConfirmSession();
     } catch (e) {
-      log.error("sync.confirm-failed", "确认同步失败", e, { targetPlatform: target });
+      log.error('sync.confirm-failed', '确认同步失败', e, { targetPlatform: target });
       // 主进程侧会话已失效：任务收敛为 failed（结果由任务中心原地更新任务卡呈现），
       // 同时关闭确认弹窗（会话无法再确认，重试可经同步历史重新执行）
       const { task } = activeSession;
       upsertTask({
         ...task,
-        status: "failed",
+        status: 'failed',
         progress: 1,
-        failedDetail: [...task.failedDetail, userFacingErrorMessage(e, t("sync.failedGeneric"))],
+        failedDetail: [...task.failedDetail, userFacingErrorMessage(e, t('sync.failedGeneric'))],
       });
       resetConfirmSession();
     } finally {
@@ -339,21 +331,21 @@ export default function ConfirmSyncDialog() {
 
   /** 弹窗取消：主进程放弃会话，任务归为已中断 */
   const handleCancelPending = async () => {
-    log.info("sync.cancel-pending", "取消待确认同步", {
+    log.info('sync.cancel-pending', '取消待确认同步', {
       taskId: activeSession.syncTaskId,
     });
     try {
       await window.electronAPI.platforms.cancelSync(activeSession.syncTaskId);
     } catch (e) {
-      log.error("sync.cancel-pending-failed", "放弃同步会话失败", e, {
+      log.error('sync.cancel-pending-failed', '放弃同步会话失败', e, {
         taskId: activeSession.syncTaskId,
       });
     }
     const { task } = activeSession;
     upsertTask({
       ...task,
-      status: "interrupted",
-      failedDetail: [...task.failedDetail, "任务已取消：用户放弃手动选择"],
+      status: 'interrupted',
+      failedDetail: [...task.failedDetail, '任务已取消：用户放弃手动选择'],
     });
     resetConfirmSession();
   };
@@ -365,28 +357,22 @@ export default function ConfirmSyncDialog() {
         <>
           <div className="flex items-center justify-between border-b border-outline-variant px-5 py-3">
             <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-tertiary">
-                playlist_add_check
-              </span>
-              <p className="font-body-md text-body-md font-medium">
-                {t("confirmDialog.title")}
-              </p>
+              <span className="material-symbols-outlined text-tertiary">playlist_add_check</span>
+              <p className="font-body-md text-body-md font-medium">{t('confirmDialog.title')}</p>
             </div>
             <div className="flex items-center gap-3">
               <span className="font-label-sm text-label-sm text-on-surface-variant">
-                {t("confirmDialog.step", { current: current + 1, total })}
+                {t('confirmDialog.step', { current: current + 1, total })}
               </span>
               {/* 稍后处理：仅收起弹窗，会话保留，可随时从同步历史重新打开 */}
               <button
                 onClick={dismissConfirm}
                 disabled={confirming}
-                title={t("confirmDialog.dismiss")}
+                title={t('confirmDialog.dismiss')}
                 className="flex items-center gap-1 rounded-md border border-outline-variant px-2 py-1 font-label-sm text-label-sm text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface disabled:opacity-40"
               >
-                <span className="material-symbols-outlined text-sm">
-                  schedule
-                </span>
-                {t("confirmDialog.dismiss")}
+                <span className="material-symbols-outlined text-sm">schedule</span>
+                {t('confirmDialog.dismiss')}
               </button>
             </div>
           </div>
@@ -394,12 +380,8 @@ export default function ConfirmSyncDialog() {
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {/* 目标歌曲（用户歌单里的歌名与歌手） */}
             <div className="rounded-lg border border-outline-variant bg-surface-container-low p-3">
-              <p className="font-label-mono text-label-mono text-outline">
-                TARGET TRACK
-              </p>
-              <p className="mt-1 font-body-md text-body-md font-medium">
-                {target.title}
-              </p>
+              <p className="font-label-mono text-label-mono text-outline">TARGET TRACK</p>
+              <p className="mt-1 font-body-md text-body-md font-medium">{target.title}</p>
               {target.artist && (
                 <p className="font-label-md text-label-md text-on-surface-variant">
                   {target.artist}
@@ -409,15 +391,13 @@ export default function ConfirmSyncDialog() {
 
             {skippedThis && (
               <p className="mt-3 flex items-center gap-1.5 rounded-lg border border-secondary/40 bg-secondary/10 px-3 py-2 font-label-sm text-label-sm text-secondary">
-                <span className="material-symbols-outlined text-sm">
-                  skip_next
-                </span>
-                {t("confirmDialog.skippedNote")}
+                <span className="material-symbols-outlined text-sm">skip_next</span>
+                {t('confirmDialog.skippedNote')}
               </p>
             )}
 
             <p className="mt-4 font-label-sm text-label-sm text-on-surface-variant">
-              {t("confirmDialog.pickHint")}
+              {t('confirmDialog.pickHint')}
             </p>
 
             {/* 候选版本列表：按固定模板渲染（封面 + 歌名 + 歌手 + 专辑 + 时长） */}
@@ -438,23 +418,15 @@ export default function ConfirmSyncDialog() {
             <button
               onClick={handleSkip}
               disabled={confirming || skippedThis}
-              title={
-                skippedThis
-                  ? t("confirmDialog.skippedNote")
-                  : t("confirmDialog.skipHint")
-              }
+              title={skippedThis ? t('confirmDialog.skippedNote') : t('confirmDialog.skipHint')}
               className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 py-2 font-label-md text-label-md transition-colors ${
                 skippedThis
-                  ? "border-secondary/50 bg-secondary/10 text-secondary"
-                  : "border-outline-variant text-on-surface-variant hover:border-secondary hover:text-secondary"
+                  ? 'border-secondary/50 bg-secondary/10 text-secondary'
+                  : 'border-outline-variant text-on-surface-variant hover:border-secondary hover:text-secondary'
               } disabled:opacity-60`}
             >
-              <span className="material-symbols-outlined text-sm">
-                skip_next
-              </span>
-              {skippedThis
-                ? t("confirmDialog.skippedNote")
-                : t("confirmDialog.skipThis")}
+              <span className="material-symbols-outlined text-sm">skip_next</span>
+              {skippedThis ? t('confirmDialog.skippedNote') : t('confirmDialog.skipThis')}
             </button>
           </div>
 
@@ -465,26 +437,22 @@ export default function ConfirmSyncDialog() {
               disabled={current === 0 || confirming}
               className="flex items-center gap-1 rounded-lg border border-outline-variant px-3 py-2 font-label-md text-label-md text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface disabled:opacity-40"
             >
-              <span className="material-symbols-outlined text-sm">
-                arrow_back
-              </span>
-              {t("confirmDialog.previous")}
+              <span className="material-symbols-outlined text-sm">arrow_back</span>
+              {t('confirmDialog.previous')}
             </button>
             <button
               onClick={handleAbandon}
               disabled={confirming}
               className={`flex items-center gap-1 rounded-lg border px-3 py-2 font-label-md text-label-md transition-colors disabled:opacity-40 ${
                 abandonConfirm
-                  ? "border-error bg-error/10 text-error hover:bg-error/15"
-                  : "border-outline-variant text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface"
+                  ? 'border-error bg-error/10 text-error hover:bg-error/15'
+                  : 'border-outline-variant text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface'
               }`}
             >
               <span className="material-symbols-outlined text-sm">
-                {abandonConfirm ? "warning" : "close"}
+                {abandonConfirm ? 'warning' : 'close'}
               </span>
-              {abandonConfirm
-                ? t("confirmDialog.abandonConfirm")
-                : t("confirmDialog.abandon")}
+              {abandonConfirm ? t('confirmDialog.abandonConfirm') : t('confirmDialog.abandon')}
             </button>
             <button
               onClick={() => void handleConfirmSync()}
@@ -492,11 +460,9 @@ export default function ConfirmSyncDialog() {
               className="ml-auto flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 font-label-md text-label-md font-medium text-on-primary transition-colors hover:bg-primary/85 disabled:opacity-40"
             >
               <span className="material-symbols-outlined text-sm">
-                {confirming ? "progress_activity" : "task_alt"}
+                {confirming ? 'progress_activity' : 'task_alt'}
               </span>
-              {confirming
-                ? t("confirmDialog.confirming")
-                : t("textCreator.confirmAndCreate")}
+              {confirming ? t('confirmDialog.confirming') : t('textCreator.confirmAndCreate')}
             </button>
           </div>
         </>

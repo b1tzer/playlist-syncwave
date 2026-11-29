@@ -1,9 +1,9 @@
-import { useI18n } from '../i18n'
+import { useI18n } from '../i18n';
 
 interface PlaylistSelectionStatusProps {
-  count: number
-  total: number
-  onClear: () => void
+  count: number;
+  total: number;
+  onClear: () => void;
 }
 
 /** 歌单列表头部共用的已选计数与清除入口 */
@@ -12,7 +12,7 @@ export default function PlaylistSelectionStatus({
   total,
   onClear,
 }: PlaylistSelectionStatusProps) {
-  const { t } = useI18n()
+  const { t } = useI18n();
   if (count > 0) {
     return (
       <div className="flex items-center gap-1">
@@ -27,7 +27,7 @@ export default function PlaylistSelectionStatus({
           <span className="material-symbols-outlined text-sm">close</span>
         </button>
       </div>
-    )
+    );
   }
-  return <span className="font-label-mono text-label-mono text-outline">{total}</span>
+  return <span className="font-label-mono text-label-mono text-outline">{total}</span>;
 }

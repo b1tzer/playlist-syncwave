@@ -252,8 +252,8 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 
 > 已记录待优化的用户反馈与前端架构评审问题（2026-11-28 评审，下版本更新前处理），尚未动手。修复时同步核对「文档同步清单」。
 
-1. **应用图标外围白底**：安装后应用图标外围有一圈白底包裹图标本体。疑似根因：`scripts/generate-icns.sh` 用 `qlmanage -t` 渲染 1024 母版（QuickLook 缩略图会把 SVG 透明背景合成到白底上），导致 `build/icon.png` / `icon.icns` / `build/icons/*` 全部带白底，Dock/任务栏按整图圆角遮罩后显现为「白环包图标」。修复方向：换用保留透明通道的渲染方式重出母版（`icon.svg` 图标本体为 48,48 起的 416×416 圆角矩形，四周留白需透明，且需保留 `<filter>` 投影/光晕效果），重新生成位图资产后全平台验证。
-2. **账号页红绿灯语义**：`renderer/src/components/LoginSection.tsx` 的红绿灯只有二元状态（`account ? 绿 : 红`），未登录与登录失效都亮红灯。期望：从未登录显示中性态（灰），仅「曾登录但凭证失效」才亮红灯。修复方向：`platform:login-status` 的 `PlatformAccount | null` 无法区分「无凭证」与「凭证校验失败」，需在登录态查询链路补充三态语义（如先查凭证文件是否存在再校验，或在 `PlatformAccount` 增补失效标记），渲染层据此渲染绿/灰/红三态。
+1. ✅ **应用图标外围白底**（已解决 2026-11-29）：`scripts/generate-icns.sh` 主渲染路径改为 Chrome/Edge headless（`--default-background-color=00000000`，Blink 完整支持 SVG `<filter>` 且保留透明通道），`qlmanage` 降为带警告的末位后备；已重新导出 `build/icon.png`（hasAlpha: yes）、`build/icon.icns` 与 `build/icons/` 十规格 PNG。Dock 白环效果待真机安装复核。
+2. ✅ **账号页红绿灯语义**（已解决 2026-11-29）：主进程新增 `platform:has-credential` IPC（只查凭证有无、不校验有效性），`LoginSection` 渲染三态——绿（已授权）/ 红（曾登录但凭证失效）/ 灰（从未登录或查询中），新文案 `login.expiredStatus`（中英）。
 3. **调研：平台自带「文本导入 / 外部歌单导入」接口**（2026-11-28 已调研，结论如下，未实施）：
    - **网易云 ✅ 本地库已内置，最有复用价值**：`NeteaseCloudMusicApi@4.34.1` 自带 `playlist_import_name_task_create`（`/api/playlist/import/name/task/create`）与 `playlist_import_task_status`（`/api/playlist/import/task/status/v2`），即官方「导入外部歌单」接口。三种模式：`local` 元数据导入（`[{name, artist, album}]` → 服务端 `{songName, artistName, albumName}` 匹配）、`text` 原始文本导入（`rpc://playlist/import?text=`）、`link` 跨平台歌单链接导入；另有 `importStarPlaylist`。异步任务模型：建任务 → 轮询状态。可让平台服务端做匹配建单，绕过本地逐首搜索的 405 风控。
    - **酷狗 ✅ 本地库已内置（链接/截图）**：`kugoumusicapi` 自带 `import_playlist.js`：`add_task`（`task_type=0` 传 `url` 链接导入；`task_type≠0` 传 `listid`）、`submit_img`（`img_base64` 截图导入）、`query_task_status` / `query_task`（`show_missed` 含未匹配歌曲，`/pubsongs/v1/query_task`）。走 android 加密网关 `gateway.kugou.com/assetservice/import/v1/*`。无纯文本/元数据导入模式。
@@ -279,18 +279,18 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
    - **酷我音乐（中低价值，暂不接）**：TME 系与 QQ 音乐曲库高度重叠，社区库偏老（`kuwoMusicApi` 250 star 但 Node 8 时代），且无扫码登录、个人歌单接口弱；相对已接入的 QQ 音乐增量价值低。
    - **其余低价值**：千千音乐（百度系，衰落、无个人歌单接口）、YouTube Music（无官方 API，`ytmusicapi` 已收到 Google 警告，封号风险）、Deezer（官方 API 完善但中国区不可用、用户群在欧洲）。
    - **结论**：接入优先级 Spotify > 咪咕 > 汽水（先「读」侧）> 酷我不建议 > 千千/YouTube Music/Deezer 不建议。Spotify 走 OAuth 网页登录复用 Apple 模式，咪咕需新增手机号验证码登录形态，汽水先做公开歌单链接解析导入（零登录零签名），写侧待实测。
-5. **前端架构评审问题（2026-11-28 评审，下版本更新前处理）**：
-   - ✅ **zustand 声明未用，共享状态零方案**（已解决 2026-11-29）：`package.json` 声明 zustand 5 但 `src/` 零引用；共享状态全部堆在 `App.tsx` 后逐层 props 下传，通知栈走 `toast.tsx` 模块级 `listeners` 单例总线。**已实施**：新建 `renderer/src/stores/toastStore.ts`（通知栈，模块级函数签名保留）与 `appStore.ts`（view/平台/账号/任务表/搜索/待确认会话 + init/三写入口/确认会话 actions）；App.tsx 缩为 ~120 行布局薄壳，10 个组件改 store 订阅、props 下传清零；`useSyncRunner` 删回调直调 store；复杂流程 handler 下沉组件（ConfirmSyncDialog/SyncHistory，可用 useI18n）；数组型 selector 配 `useShallow`。测试：新增 toastStore 9 项 / appStore 15 项 / useSyncRunner 5 项 + mock/resetStores 基建，存量断言原样通过（53 文件 634 项 + 9 live）。设计文档 `docs/frontend-store-refactor.md`。
-   - ✅ **TaskCenter 依赖兄弟 effect 挂载顺序**（已解决 2026-11-29）：ToastHost 改 store 订阅（`useToastStore`），TaskCenter 经 store 派发，与挂载顺序无关，顺序契约注释已删除。
-   - **视图 keep-alive 用 display:none 常驻挂载**：`App.tsx` 五个视图 `style={{ display }}` 保持挂载，「隐藏即暂停轮询」的责任分摊给每个页面（`PlaylistSection` 的 `visible` prop），任一子树漏处理就会在后台空发 IPC。修复方向：统一封装 KeepAlive 容器（或引入路由 + 缓存），把隐藏暂停语义收敛到一处。
-   - ✅ **任务状态双写与闭包快照覆盖**（已解决 2026-11-29）：进度事件改为 `appStore.patchTask` 字段级合并（不覆盖主进程中途字段更新）；写入收敛为单一源三入口——`upsertTask`（本地权威 + 落库）/ `applyBroadcastTask`（广播、终态防回滚、不落库）/ `patchTask`（进度类字段合并）；`TERMINAL_STATUSES` 防回滚唯一存在于 appStore。回归用例：「进度事件不覆盖主进程改名」。
-   - **任务 ID 用 `task-${Date.now()}`**：`useSyncRunner.ts` 同毫秒并发建任务存在撞 ID 风险。修复方向：`crypto.randomUUID()`。
-   - **preload 位置参数拆装**：`preload/index.ts` 的 `syncPlaylist` 共 9 个位置参数（调用点用 `undefined` 占位跳过中间参数），拆散后在 preload 内又拼回对象传给主进程。修复方向：preload 签名直接透传单个对象参数。
-   - **图标/字体依赖 Google Fonts CDN**：`renderer/index.html` 从 fonts.googleapis.com 加载 Geist 与 Material Symbols Outlined，全站图标为字体 ligature 用法（`material-symbols-outlined`）；离线或代理异常时所有图标缺字。修复方向：字体 woff2 随应用打包本地分发（CSP 同步调整），或图标改用内联 SVG 组件。
-   - **全局隐藏滚动条**：`styles.css` `::-webkit-scrollbar { display: none }`，长列表（200 条/页）无可滚动视觉反馈。修复方向：保留自定义细滚动条或 hover 显示。
-   - **accounts 三态语义缺失（加载竞态）**：`configuredPlatforms = platforms.filter((p) => accounts[p.id] !== null)`，初始化 `accounts={}` 时 undefined 被当作「已配置」，登录态查询完成前平台会被误显示为可用（此逻辑现位于 `appStore.ts` 的 `selectConfiguredPlatforms`，语义未变）。修复方向：显式建模三态（未查询/未连接/已连接），或加载完成前不渲染依赖配置平台的区域。
-   - **巨型组件拆分**：`PlaylistSection.tsx`（~1490 行）/ `LocalPlaylistPanel.tsx`（~880）/ `SettingsView.tsx`（779）/ `EncyclopediaPopover.tsx`（760）/ `SyncHistory.tsx`（~700）混杂列表分页、右键菜单、多选、行内编辑、同步 runner 等职责（App.tsx 已由 602 行降为 ~120 行）。修复方向：拆 feature hooks 与子组件，不改变对外行为。
-   - **无 React ErrorBoundary**：`installRendererErrorHandlers` 只把渲染异常写日志，组件树崩溃即白屏。修复方向：根级 ErrorBoundary + 恢复入口（重载/回首页）。
-   - **双持久化通道**：`TextCreator` 草稿走 localStorage，其余偏好走主进程 SQLite settings 表。修复方向：统一到主进程 settings（草稿体量大可另行评估），或明确「仅临时草稿」定位。
+5. **前端架构评审问题（2026-11-28 评审，2026-11-29 全部处理）**：
+   - ✅ **zustand 声明未用，共享状态零方案**：新建 `renderer/src/stores/toastStore.ts`（通知栈，模块级函数签名保留）与 `appStore.ts`（view/平台/账号/任务表/搜索/待确认会话 + init/三写入口/确认会话 actions）；App.tsx 缩为 ~120 行布局薄壳，10 个组件改 store 订阅、props 下传清零；`useSyncRunner` 删回调直调 store；复杂流程 handler 下沉组件（ConfirmSyncDialog/SyncHistory）；数组型 selector 配 `useShallow`。测试：新增 toastStore 9 项 / appStore 15 项 / useSyncRunner 5 项 + mock/resetStores 基建，存量断言原样通过。设计文档 `docs/frontend-store-refactor.md`。
+   - ✅ **TaskCenter 依赖兄弟 effect 挂载顺序**：ToastHost 改 store 订阅（`useToastStore`），TaskCenter 经 store 派发，与挂载顺序无关，顺序契约注释已删除。
+   - ✅ **视图 keep-alive 用 display:none 常驻挂载**：新建 `components/KeepAlive.tsx`——已访问视图保持挂载、隐藏时 display:none，「隐藏即暂停」语义经 context 下发（`useKeepAliveActive()`）；`PlaylistSection` 的 `visible` prop 删除，改为从 context 读取；appStore 的 `visitedViews` 状态随之删除（visited 内聚在组件）。
+   - ✅ **任务状态双写与闭包快照覆盖**：进度事件改为 `appStore.patchTask` 字段级合并；写入收敛为单一源三入口——`upsertTask` / `applyBroadcastTask`（终态防回滚、不落库）/ `patchTask`；`TERMINAL_STATUSES` 唯一存在于 appStore。回归用例：「进度事件不覆盖主进程改名」。
+   - ✅ **任务 ID 用 `task-${Date.now()}`**：改为 `task-${crypto.randomUUID()}`。
+   - ✅ **preload 位置参数拆装**：`syncPlaylist` 改为单个请求对象透传（9 个位置参数 → `{ taskId, queries, playlistName, ... }`），调用点 `undefined` 占位消除。
+   - ✅ **图标/字体依赖 Google Fonts CDN**：Geist（5 分段）与 Material Symbols Outlined（variable）woff2 下载至 `renderer/src/assets/fonts/`，`fonts.css` 本地 @font-face，`index.html` 删除 CDN link；CSP 同步收紧（`style-src`/`font-src` 仅 `'self'`）。
+   - ✅ **全局隐藏滚动条**：改为 6px 主题色细滚动条（thumb 用 `--sw-outline-variant`，hover 加深，track 透明），长列表恢复可滚动视觉反馈。
+   - ✅ **accounts 三态语义缺失（加载竞态）**：`selectConfiguredPlatforms` 改 `!= null` 排除未查询（undefined）与未连接（null）；Sidebar/LoginSection 在线计数同步 `!= null`；三态语义（undefined 未查询 / null 未连接 / 对象已连接）注释固化在 appStore。
+   - ✅ **巨型组件拆分（部分）**：`SyncHistory.tsx`（~700 行 → ~320 行）抽出行组件 `TaskRow.tsx`（行渲染 + 明细区 + 停止/删除/来源解析自包含）；App.tsx 已由 602 行降为 ~120 行。`PlaylistSection`（~1490）/ `LocalPlaylistPanel`（~880）/ `SettingsView`（779）/ `EncyclopediaPopover`（760）留待后续专项拆分（涉及数据 hook 抽取，需单独验证窗口）。
+   - ✅ **无 React ErrorBoundary**：新建 `components/ErrorBoundary.tsx`（根级，class 组件，崩溃展示中英双语提示 + 重载按钮，日志记录 componentStack），`main.tsx` 包裹 I18nProvider/App。
+   - ✅ **双持久化通道**：`TextCreator` 草稿迁至主进程 settings（`textCreator.lines` JSON / `textCreator.draft`），异步恢复 + `restoredRef` 防空态覆盖，localStorage 通道移除。
    - **启动用 `ipcRenderer.sendSync`**：`settings:initial` 阻塞式同步 IPC 取语言/主题（可辩护的取舍，换取首帧无闪烁；记录备查，若无更优方案可保留）。
-   - **prettier 无配置文件（2026-11-29 发现）**：项目无 `.prettierrc`，`npm run format` 会以 prettier 默认风格（双引号等）重排整个项目，与现有代码风格相反，且 `ConfirmSyncDialog.tsx` 已存在双引号风格混用。修复方向：添加 `.prettierrc` 对齐现有风格（单引号/分号），并对全项目跑一次 `prettier --write` 统一风格。
+   - ✅ **prettier 无配置文件**：新增 `.prettierrc`（单引号/分号/trailingComma all/printWidth 100），全项目 `prettier --write` 统一风格（含 `ConfirmSyncDialog.tsx` 双引号混用文件）。

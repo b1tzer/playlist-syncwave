@@ -1,34 +1,34 @@
 export interface CandidateSong {
   /** 平台歌曲 ID */
-  id: string
-  title: string
-  artist: string
-  album?: string
-  durationMs?: number
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  durationMs?: number;
   /** 歌曲风格（流派），平台搜索结果提供；缺失时为 undefined */
-  genre?: string
+  genre?: string;
 }
 
 export interface MatchQuery {
-  title: string
-  artist?: string
-  album?: string
-  durationMs?: number
+  title: string;
+  artist?: string;
+  album?: string;
+  durationMs?: number;
   /** 字段顺序歧义时的备选候选；主候选无匹配时逐个搜索验证 */
-  alternatives?: Array<{ title: string; artist?: string }>
+  alternatives?: Array<{ title: string; artist?: string }>;
 }
 
 export interface MatchResult {
-  candidate: CandidateSong
+  candidate: CandidateSong;
   /** 0~1 的匹配得分 */
-  score: number
+  score: number;
   /** 是否达到可接受阈值 */
-  matched: boolean
+  matched: boolean;
   /** 命中的匹配因子，便于调试与展示 */
-  reasons: string[]
+  reasons: string[];
 }
 
 export interface MatchOptions {
   /** 接受阈值，默认 0.6 */
-  threshold?: number
+  threshold?: number;
 }

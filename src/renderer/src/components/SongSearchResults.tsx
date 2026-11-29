@@ -1,30 +1,30 @@
-import type { PlatformSong } from '@core/models/platform'
-import { useI18n } from '../i18n'
-import SongList from './SongList'
-import LoadMoreSentinel from './LoadMoreSentinel'
+import type { PlatformSong } from '@core/models/platform';
+import { useI18n } from '../i18n';
+import SongList from './SongList';
+import LoadMoreSentinel from './LoadMoreSentinel';
 
 interface SongSearchResultsProps {
   /** 已加载的搜索结果（跨页累积，序号连续） */
-  songs: PlatformSong[]
+  songs: PlatformSong[];
   /** 是否还有下一页（哨兵提前触发加载） */
-  hasMore: boolean
+  hasMore: boolean;
   /** 加载下一页中 */
-  loadingMore?: boolean
+  loadingMore?: boolean;
   /** 添加中的歌曲 id（按钮转圈禁用） */
-  addingIds: ReadonlySet<string>
+  addingIds: ReadonlySet<string>;
   /** 已添加（含歌单已有）的歌曲 id：显示「已添加」禁用态 */
-  addedIds: ReadonlySet<string>
-  onAdd: (song: PlatformSong) => void
-  onLoadMore: () => void
+  addedIds: ReadonlySet<string>;
+  onAdd: (song: PlatformSong) => void;
+  onLoadMore: () => void;
   /** 空结果文案 */
-  emptyText: string
+  emptyText: string;
   /** 滚动容器最大高度类名，如 max-h-64 */
-  maxHeightClass?: string
+  maxHeightClass?: string;
   /** 百科查询平台（透传 SongList；未提供时歌手/专辑名不可点） */
-  encyclopediaPlatform?: string
+  encyclopediaPlatform?: string;
   /** 平台是否支持百科查询（透传 SongList；缺省视为不支持） */
-  encyclopediaSupported?: boolean
-  platformName?: string
+  encyclopediaSupported?: boolean;
+  platformName?: string;
 }
 
 /**
@@ -46,14 +46,14 @@ export default function SongSearchResults({
   encyclopediaSupported,
   platformName,
 }: SongSearchResultsProps) {
-  const { t } = useI18n()
+  const { t } = useI18n();
 
   if (songs.length === 0) {
     return (
       <p className="rounded-md border border-outline-variant px-3 py-2 font-label-sm text-label-sm text-outline">
         {emptyText}
       </p>
-    )
+    );
   }
 
   return (
@@ -80,23 +80,21 @@ export default function SongSearchResults({
           : undefined
       }
       renderAction={(s) => {
-        const added = addedIds.has(s.id)
-        const adding = addingIds.has(s.id)
+        const added = addedIds.has(s.id);
+        const adding = addingIds.has(s.id);
         return (
           <button
             onClick={() => onAdd(s)}
             disabled={added || adding}
             className="flex shrink-0 items-center gap-1 rounded-md border border-outline-variant px-2 py-0.5 font-label-sm text-label-sm text-primary transition-colors hover:bg-surface-container-high disabled:opacity-50"
           >
-            <span
-              className={`material-symbols-outlined text-sm ${adding ? 'animate-spin' : ''}`}
-            >
+            <span className={`material-symbols-outlined text-sm ${adding ? 'animate-spin' : ''}`}>
               {added ? 'check' : adding ? 'progress_activity' : 'add'}
             </span>
             {added ? t('playlist.added') : adding ? t('playlist.adding') : t('playlist.add')}
           </button>
-        )
+        );
       }}
     />
-  )
+  );
 }

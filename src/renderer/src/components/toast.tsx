@@ -1,24 +1,24 @@
-import { useEffect } from 'react'
-import ProgressBar from './ProgressBar'
-import { useToastStore, type ToastItem, type ToastType } from '../stores/toastStore'
+import { useEffect } from 'react';
+import ProgressBar from './ProgressBar';
+import { useToastStore, type ToastItem, type ToastType } from '../stores/toastStore';
 
 // 模块级函数签名保持不变（调用点零改动），实现已迁入 toastStore
-export { notify, notifyTask, closeTaskToast, finishTaskToast } from '../stores/toastStore'
-export type { ToastItem, ToastType } from '../stores/toastStore'
+export { notify, notifyTask, closeTaskToast, finishTaskToast } from '../stores/toastStore';
+export type { ToastItem, ToastType } from '../stores/toastStore';
 
 const ICONS: Record<ToastType, string> = {
   success: 'check_circle',
   error: 'error',
   warning: 'warning',
   info: 'progress_activity',
-}
+};
 
 const CARD_STYLE: Record<ToastType, string> = {
   success: 'border-primary/40',
   error: 'border-error/50',
   warning: 'border-amber-300/40',
   info: 'border-tertiary/40',
-}
+};
 
 const ICON_STYLE: Record<ToastType, string> = {
   success: 'text-primary',
@@ -26,21 +26,15 @@ const ICON_STYLE: Record<ToastType, string> = {
   warning: 'text-amber-300',
   // 运行中图标旋转（progress_activity 需 animate-spin 才有转圈效果）
   info: 'text-tertiary animate-spin',
-}
+};
 
-function ToastCard({
-  toast,
-  onDismiss,
-}: {
-  toast: ToastItem
-  onDismiss: (id: number) => void
-}) {
+function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: number) => void }) {
   useEffect(() => {
     // 持久任务卡片不自动消失，等任务结束由逻辑层关闭
-    if (toast.leaving || toast.persistent) return
-    const timer = setTimeout(() => onDismiss(toast.id), toast.duration)
-    return () => clearTimeout(timer)
-  }, [toast.id, toast.persistent])
+    if (toast.leaving || toast.persistent) return;
+    const timer = setTimeout(() => onDismiss(toast.id), toast.duration);
+    return () => clearTimeout(timer);
+  }, [toast.id, toast.persistent]);
 
   return (
     <div
@@ -85,13 +79,13 @@ function ToastCard({
         <span className="material-symbols-outlined text-base">close</span>
       </button>
     </div>
-  )
+  );
 }
 
 /** 右上角通知堆栈：挂载在 App 根部，任意组件经 notify()/notifyTask() 触发 */
 export function ToastHost() {
-  const toasts = useToastStore((s) => s.toasts)
-  const dismiss = useToastStore((s) => s.dismiss)
+  const toasts = useToastStore((s) => s.toasts);
+  const dismiss = useToastStore((s) => s.dismiss);
 
   return (
     <div className="pointer-events-none fixed top-4 right-4 z-50 flex w-80 flex-col gap-2">
@@ -99,5 +93,5 @@ export function ToastHost() {
         <ToastCard key={t.id} toast={t} onDismiss={dismiss} />
       ))}
     </div>
-  )
+  );
 }

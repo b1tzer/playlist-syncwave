@@ -1,17 +1,17 @@
-import { getDatabase } from './appDatabase'
-import type { SettingsValue } from './settingsStore'
-import { SYNC_TUNING_DEFAULTS, SYNC_TUNING_RANGE, type SyncTuning } from '@core/sync/tuning'
+import { getDatabase } from './appDatabase';
+import type { SettingsValue } from './settingsStore';
+import { SYNC_TUNING_DEFAULTS, SYNC_TUNING_RANGE, type SyncTuning } from '@core/sync/tuning';
 
 export function getSetting<T extends SettingsValue>(key: string, fallback: T): T {
-  return getDatabase().settings.get(key, fallback)
+  return getDatabase().settings.get(key, fallback);
 }
 
 export function setSetting(key: string, value: SettingsValue): void {
-  getDatabase().settings.set(key, value)
+  getDatabase().settings.set(key, value);
 }
 
 export function getAllSettings(): Record<string, SettingsValue> {
-  return getDatabase().settings.all()
+  return getDatabase().settings.all();
 }
 
 /** 主进程侧设置默认值（渲染层各自模块内另有同值常量，键语义以这里为准） */
@@ -20,11 +20,11 @@ export const SETTINGS_DEFAULTS = {
   language: 'zh-CN',
   autoUpdateEnabled: true,
   proxyUrl: '',
-} as const
+} as const;
 
 function clamp(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min
-  return Math.min(max, Math.max(min, value))
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
 }
 
 /**
@@ -48,5 +48,5 @@ export function syncTuning(): SyncTuning {
       SYNC_TUNING_RANGE.searchIntervalMs.min,
       SYNC_TUNING_RANGE.searchIntervalMs.max,
     ),
-  }
+  };
 }

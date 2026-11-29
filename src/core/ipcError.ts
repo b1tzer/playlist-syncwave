@@ -12,11 +12,11 @@
  * 对任意输入（Error / 字符串 / 其他值）都安全返回字符串。
  */
 export function normalizeIpcError(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e)
+  const raw = e instanceof Error ? e.message : String(e);
   return raw
     .replace(/^Error invoking remote method '[^']+':\s*/g, '')
     .replace(/^(?:Error:\s*)+/, '')
-    .trim()
+    .trim();
 }
 
 /**
@@ -24,7 +24,7 @@ export function normalizeIpcError(e: unknown): string {
  * 命中即判定为「代码性报错」，回退通用文案，不给用户看内部细节。
  */
 const TECHNICAL_PATTERN =
-  /(error invoking remote method|status\s*code|request failed|econn|enotfound|etimedout|socket|timed?\s?out|timeout|err_|enoent|eacces|\bundefined\b|\bnull\b|unexpected\s+token|is not a function|cannot read propert|\bat\s+.+\(|:\d+:\d+\)?$)/i
+  /(error invoking remote method|status\s*code|request failed|econn|enotfound|etimedout|socket|timed?\s?out|timeout|err_|enoent|eacces|\bundefined\b|\bnull\b|unexpected\s+token|is not a function|cannot read propert|\bat\s+.+\(|:\d+:\d+\)?$)/i;
 
 /**
  * 是否适合直接展示给用户：
@@ -33,9 +33,5 @@ const TECHNICAL_PATTERN =
  * - 长度合理（超长文案多为序列化对象/堆栈）。
  */
 export function isUserReadableMessage(message: string): boolean {
-  return (
-    !TECHNICAL_PATTERN.test(message) &&
-    /[\p{L}\p{N}]/u.test(message) &&
-    message.length <= 160
-  )
+  return !TECHNICAL_PATTERN.test(message) && /[\p{L}\p{N}]/u.test(message) && message.length <= 160;
 }

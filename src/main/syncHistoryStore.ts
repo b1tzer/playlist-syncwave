@@ -1,27 +1,27 @@
-import type { MatchQuery } from '@core/models/match'
-import type { SyncItemResult, SyncTaskRecord, SyncTaskStatus } from '@core/models/sync'
-import type { SqliteDb } from './sqlite'
+import type { MatchQuery } from '@core/models/match';
+import type { SyncItemResult, SyncTaskRecord, SyncTaskStatus } from '@core/models/sync';
+import type { SqliteDb } from './sqlite';
 
 interface TaskRow {
-  id: string
-  name: string
-  target_platform: string
-  source: string
-  status: SyncTaskStatus
-  total: number
-  added: number
-  failed: number
-  created_at: string
-  created_at_ms: number
-  progress: number
-  failed_detail: string
-  detail: string
-  raw_input: string
-  playlist_id: string
-  source_local_playlist_id: string | null
+  id: string;
+  name: string;
+  target_platform: string;
+  source: string;
+  status: SyncTaskStatus;
+  total: number;
+  added: number;
+  failed: number;
+  created_at: string;
+  created_at_ms: number;
+  progress: number;
+  failed_detail: string;
+  detail: string;
+  raw_input: string;
+  playlist_id: string;
+  source_local_playlist_id: string | null;
 }
 
-const INTERRUPTED_DETAIL = ['任务中断：应用在同步完成前退出']
+const INTERRUPTED_DETAIL = ['任务中断：应用在同步完成前退出'];
 
 const UPSERT_SQL = `
 INSERT INTO sync_tasks
@@ -53,38 +53,38 @@ ON CONFLICT(id) DO UPDATE SET
     WHEN excluded.source_local_playlist_id IS NULL THEN source_local_playlist_id
     ELSE excluded.source_local_playlist_id
   END
-`
+`;
 
 function parseStringArray(raw: string): string[] {
   try {
-    const parsed: unknown = JSON.parse(raw)
-    if (Array.isArray(parsed)) return parsed as string[]
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed as string[];
   } catch {
     // 历史脏数据按空处理
   }
-  return []
+  return [];
 }
 
 function parseDetail(raw: string | undefined): SyncItemResult[] {
-  if (!raw) return []
+  if (!raw) return [];
   try {
-    const parsed: unknown = JSON.parse(raw)
-    if (Array.isArray(parsed)) return parsed as SyncItemResult[]
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed as SyncItemResult[];
   } catch {
     // 历史脏数据按空处理
   }
-  return []
+  return [];
 }
 
 function parseRawInput(raw: string | undefined): MatchQuery[] {
-  if (!raw) return []
+  if (!raw) return [];
   try {
-    const parsed: unknown = JSON.parse(raw)
-    if (Array.isArray(parsed)) return parsed as MatchQuery[]
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed as MatchQuery[];
   } catch {
     // 历史脏数据按空处理
   }
-  return []
+  return [];
 }
 
 function rowToTask(row: TaskRow): SyncTaskRecord {
@@ -105,7 +105,7 @@ function rowToTask(row: TaskRow): SyncTaskRecord {
     rawInput: parseRawInput(row.raw_input),
     playlistId: row.playlist_id || undefined,
     sourceLocalPlaylistId: row.source_local_playlist_id || undefined,
-  }
+  };
 }
 
 export function createSyncHistoryStore(db: SqliteDb) {
@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
   playlist_id TEXT NOT NULL DEFAULT '',
   source_local_playlist_id TEXT
 )
-`)
+`);
 
   return {
     /** 新增或更新一条任务记录 */
@@ -150,15 +150,14 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
         rawInput: JSON.stringify(task.rawInput ?? []),
         playlistId: task.playlistId ?? '',
         sourceLocalPlaylistId: task.sourceLocalPlaylistId ?? null,
-      })
+      });
     },
 
     /** 按 id 查询单条任务（不存在返回 null） */
     getTask(id: string): SyncTaskRecord | null {
       const row = db.prepare('SELECT * FROM sync_tasks WHERE id = ?').get(id) as unknown as
-        | TaskRow
-        | undefined
-      return row ? rowToTask(row) : null
+        TaskRow | undefined;
+      return row ? rowToTask(row) : null;
     },
 
     /**
@@ -168,23 +167,23 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
     listTasks(): SyncTaskRecord[] {
       const rows = db
         .prepare('SELECT * FROM sync_tasks ORDER BY created_at_ms DESC, created_at DESC')
-        .all() as unknown as TaskRow[]
-      return rows.map(rowToTask)
+        .all() as unknown as TaskRow[];
+      return rows.map(rowToTask);
     },
 
     /** 删除单条任务 */
     removeTask(id: string): void {
-      db.prepare('DELETE FROM sync_tasks WHERE id = ?').run(id)
+      db.prepare('DELETE FROM sync_tasks WHERE id = ?').run(id);
     },
 
     /** 清空全部任务 */
     clearTasks(): void {
-      db.prepare('DELETE FROM sync_tasks').run()
+      db.prepare('DELETE FROM sync_tasks').run();
     },
 
     /** 把「running」残留状态（上次异常退出）归为 interrupted，并写入中断原因 */
     finalizeInterrupted(): number {
-      return this.finalizeStaleRunning(new Set())
+      return this.finalizeStaleRunning(new Set());
     },
 
     /**
@@ -194,11 +193,15 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
      *   覆盖渲染进程 reload 后主进程不重启、finalizeInterrupted 不再执行的场景）。
      */
     finalizeStaleRunning(activeTaskIds: ReadonlySet<string>): number {
-      const staleIds = (db.prepare('SELECT id FROM sync_tasks WHERE status = ?').all('running') as unknown as Array<{ id: string }>)
+      const staleIds = (
+        db
+          .prepare('SELECT id FROM sync_tasks WHERE status = ?')
+          .all('running') as unknown as Array<{ id: string }>
+      )
         .map((row) => row.id)
-        .filter((id) => !activeTaskIds.has(id))
-      if (staleIds.length === 0) return 0
-      const placeholders = staleIds.map(() => '?').join(',')
+        .filter((id) => !activeTaskIds.has(id));
+      if (staleIds.length === 0) return 0;
+      const placeholders = staleIds.map(() => '?').join(',');
       const result = db
         .prepare(
           `UPDATE sync_tasks
@@ -209,10 +212,10 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
                  END
            WHERE id IN (${placeholders})`,
         )
-        .run(JSON.stringify(INTERRUPTED_DETAIL), ...staleIds)
-      return result.changes
+        .run(JSON.stringify(INTERRUPTED_DETAIL), ...staleIds);
+      return result.changes;
     },
-  }
+  };
 }
 
-export type SyncHistoryStore = ReturnType<typeof createSyncHistoryStore>
+export type SyncHistoryStore = ReturnType<typeof createSyncHistoryStore>;

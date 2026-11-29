@@ -13,16 +13,38 @@ ICONSET_DIR=AppIcon.iconset
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR" "$ICONSET_DIR"' EXIT
 
-# 1. 渲染 1024 母版。优先 qlmanage（QuickLook/WebKit，完整支持 SVG 滤镜：投影与光晕不失真；
-#    rsvg-convert / magick / resvg 均不支持 <filter>，仅作后备，效果会有损失）
-if qlmanage -t -s 1024 -o "$TMP_DIR" "$SVG" >/dev/null 2>&1 && [ -s "$TMP_DIR/icon.svg.png" ]; then
-  cp "$TMP_DIR/icon.svg.png" "$MASTER"
+CHROME=""
+for c in \
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary" \
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"; do
+  if [ -x "$c" ]; then
+    CHROME="$c"
+    break
+  fi
+done
+
+# 1. 渲染 1024 母版，保留透明通道（图标四周留白必须透明）。
+#    首选 Chrome/Edge headless：Blink 完整支持 SVG <filter>（投影与光晕）且可输出透明背景，
+#    修复 qlmanage 缩略图把透明背景合成到白底导致 Dock 出现「白环包图标」的问题。
+#    qlmanage 支持滤镜但会叠白底，降为后备并仅在确认无白底时才接受；其余渲染器不支持 <filter>。
+if [ -n "$CHROME" ] && "$CHROME" --headless=new --disable-gpu --hide-scrollbars \
+  --force-color-profile=srgb --default-background-color=00000000 \
+  --window-size=1024,1024 --screenshot="$TMP_DIR/icon-master.png" \
+  "file://$PWD/$SVG" >/dev/null 2>&1 && [ -s "$TMP_DIR/icon-master.png" ]; then
+  cp "$TMP_DIR/icon-master.png" "$MASTER"
+  echo "  ✓ Chrome headless 渲染（保留透明通道）"
 elif command -v rsvg-convert >/dev/null 2>&1; then
   rsvg-convert -w 1024 -h 1024 "$SVG" -o "$MASTER"
+  echo "  ✓ rsvg-convert 渲染（<filter> 支持有限，透明通道保留）"
 elif command -v magick >/dev/null 2>&1; then
   magick -background none -density 300 "$SVG" -resize 1024x1024 "$MASTER"
+  echo "  ✓ ImageMagick 渲染（<filter> 支持有限，透明通道保留）"
+elif qlmanage -t -s 1024 -o "$TMP_DIR" "$SVG" >/dev/null 2>&1 && [ -s "$TMP_DIR/icon.svg.png" ]; then
+  cp "$TMP_DIR/icon.svg.png" "$MASTER"
+  echo "  ⚠️ qlmanage 渲染（透明背景会合成白底，图标可能出现白环，建议安装 Chrome/rsvg-convert）"
 else
-  echo "❌ 未找到可用渲染器（macOS 自带 qlmanage，或 brew install librsvg）"
+  echo "❌ 未找到可用渲染器（Chrome/Edge，或 brew install librsvg）"
   exit 1
 fi
 

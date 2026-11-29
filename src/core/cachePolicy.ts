@@ -10,29 +10,29 @@
  * v5→v6：封面 URL 统一升级 https（打包版 CSP 只放行 https 图片），旧缓存 http 封面需重新验证。
  * v6→v7：歌曲缓存补次级标识列（songMid/albumMid/singerIds），百科歌词/发行时间定位需要，旧缓存缺标识需重新验证。
  */
-export const PLAYLIST_CACHE_SCHEMA_VERSION = 7
+export const PLAYLIST_CACHE_SCHEMA_VERSION = 7;
 
 /**
  * 歌单列表重新验证间隔：TTL 内直接返回缓存不请求接口；
  * 过期后先返回缓存兜底、后台重新请求接口并逐行 diff 更新。
  */
-export const PLAYLIST_LIST_TTL_MS = 10 * 60_000
+export const PLAYLIST_LIST_TTL_MS = 10 * 60_000;
 
 /** 歌单歌曲重新验证间隔（同上语义） */
-export const PLAYLIST_SONGS_TTL_MS = 30 * 60_000
+export const PLAYLIST_SONGS_TTL_MS = 30 * 60_000;
 
 /**
  * 刷新限流令牌桶容量：允许短时间内连续调用接口的次数（突发容忍）。
  * 列表与歌曲各自独立一个桶。
  */
-export const REFRESH_BUCKET_CAPACITY = 3
+export const REFRESH_BUCKET_CAPACITY = 3;
 
 /**
  * 令牌补充间隔：平均每 10 秒恢复 1 个令牌。
  * 一段时间内整体调用量 ≈ 容量 + 时长 / 补充间隔（10 分钟约 63 次上限，
  * 实际由 TTL/可见性触发频率约束，远低于上限）。
  */
-export const REFRESH_BUCKET_REFILL_MS = 10_000
+export const REFRESH_BUCKET_REFILL_MS = 10_000;
 
 /** 打开状态下定期检查缓存是否过期并重新验证的周期 */
-export const VISIBLE_REFRESH_CHECK_MS = 60_000
+export const VISIBLE_REFRESH_CHECK_MS = 60_000;

@@ -1,31 +1,31 @@
-import { sanitizeContext, sanitizeValue } from './redact'
-import type { Logger } from './types'
+import { sanitizeContext, sanitizeValue } from './redact';
+import type { Logger } from './types';
 
 /** 出入参正文截断上限（字节）：歌单/搜索等响应可能很大，防止 error 日志膨胀 */
-export const HTTP_ERROR_MAX_BODY_BYTES = 8 * 1024
+export const HTTP_ERROR_MAX_BODY_BYTES = 8 * 1024;
 
 /**
  * 开发模式判断：完整出入参只在开发环境记录（与主进程 isDev 的
  * `process.env.NODE_ENV === 'development'` 判断一致；core 层不依赖 Electron API）。
  */
 export function isDevMode(): boolean {
-  return typeof process !== 'undefined' && process.env?.NODE_ENV === 'development'
+  return typeof process !== 'undefined' && process.env?.NODE_ENV === 'development';
 }
 
 /** 请求失败时的完整请求信息：method/url 始终记录，headers/body 仅在开发模式落盘 */
 export interface HttpErrorContext {
-  method: string
+  method: string;
   /** 请求地址（库函数直调的平台可用接口名代替） */
-  url: string
+  url: string;
   /** 入参（对象/数组/字符串均可） */
-  requestBody?: unknown
+  requestBody?: unknown;
   /** 请求头（敏感字段如 authorization/cookie 会被脱敏） */
-  requestHeaders?: Record<string, unknown>
+  requestHeaders?: Record<string, unknown>;
   /** HTTP 状态码 */
-  status?: number
+  status?: number;
   /** 出参响应体 */
-  responseBody?: unknown
-  durationMs?: number
+  responseBody?: unknown;
+  durationMs?: number;
 }
 
 /**
@@ -33,21 +33,21 @@ export interface HttpErrorContext {
  * 任何序列化异常降级为 String 兜底，保证日志链路不中断业务。
  */
 function stringifyBody(body: unknown): string | undefined {
-  if (body === undefined || body === null) return undefined
+  if (body === undefined || body === null) return undefined;
   try {
-    const sanitized = typeof body === 'string' ? body : sanitizeValue(body)
-    const json = JSON.stringify(sanitized)
-    if (json === undefined) return undefined
+    const sanitized = typeof body === 'string' ? body : sanitizeValue(body);
+    const json = JSON.stringify(sanitized);
+    if (json === undefined) return undefined;
     if (json.length > HTTP_ERROR_MAX_BODY_BYTES) {
-      return `${json.slice(0, HTTP_ERROR_MAX_BODY_BYTES)}…(truncated)`
+      return `${json.slice(0, HTTP_ERROR_MAX_BODY_BYTES)}…(truncated)`;
     }
-    return json
+    return json;
   } catch {
     try {
-      const text = String(body).slice(0, 500)
-      return text.length > 0 ? text : undefined
+      const text = String(body).slice(0, 500);
+      return text.length > 0 ? text : undefined;
     } catch {
-      return undefined
+      return undefined;
     }
   }
 }
@@ -70,22 +70,22 @@ export function logHttpError(
     const context: Record<string, unknown> = {
       method: http.method,
       url: http.url,
-    }
-    if (http.status !== undefined) context.status = http.status
-    if (http.durationMs !== undefined) context.durationMs = http.durationMs
+    };
+    if (http.status !== undefined) context.status = http.status;
+    if (http.durationMs !== undefined) context.durationMs = http.durationMs;
     if (isDevMode()) {
-      const requestHeaders = stringifyBody(http.requestHeaders)
-      const requestBody = stringifyBody(http.requestBody)
-      const responseBody = stringifyBody(http.responseBody)
-      if (requestHeaders !== undefined) context.requestHeaders = requestHeaders
-      if (requestBody !== undefined) context.requestBody = requestBody
-      if (responseBody !== undefined) context.responseBody = responseBody
+      const requestHeaders = stringifyBody(http.requestHeaders);
+      const requestBody = stringifyBody(http.requestBody);
+      const responseBody = stringifyBody(http.responseBody);
+      if (requestHeaders !== undefined) context.requestHeaders = requestHeaders;
+      if (requestBody !== undefined) context.requestBody = requestBody;
+      if (responseBody !== undefined) context.responseBody = responseBody;
     }
-    logger.error(event, message, error, sanitizeContext(context))
+    logger.error(event, message, error, sanitizeContext(context));
   } catch {
     // 极端情况兜底：最小 context 再试一次，仍失败则静默
     try {
-      logger.error(event, message, error, { method: http.method, url: http.url })
+      logger.error(event, message, error, { method: http.method, url: http.url });
     } catch {
       // 日志链路失败绝不中断业务
     }

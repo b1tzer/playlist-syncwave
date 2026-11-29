@@ -1,4 +1,4 @@
-import type { PlatformModule } from './meta'
+import type { PlatformModule } from './meta';
 
 /**
  * 自动收集所有平台插件模块。
@@ -8,6 +8,6 @@ import type { PlatformModule } from './meta'
  */
 const collected = import.meta.glob<{ default: PlatformModule }>('./*/index.ts', {
   eager: true,
-})
+});
 
-export const platformModules: PlatformModule[] = Object.values(collected).map((m) => m.default)
+export const platformModules: PlatformModule[] = Object.values(collected).map((m) => m.default);

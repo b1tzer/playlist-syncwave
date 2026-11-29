@@ -3,32 +3,32 @@
  * 供格式探测（列数一致性）与 CSV 解析共用。
  */
 export function splitCsvLine(line: string, sep: string): string[] {
-  const out: string[] = []
-  let cur = ''
-  let inQuotes = false
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
 
   for (let i = 0; i < line.length; i++) {
-    const ch = line[i]
+    const ch = line[i];
     if (inQuotes) {
       if (ch === '"') {
         if (line[i + 1] === '"') {
-          cur += '"'
-          i++
+          cur += '"';
+          i++;
         } else {
-          inQuotes = false
+          inQuotes = false;
         }
       } else {
-        cur += ch
+        cur += ch;
       }
     } else if (ch === '"') {
-      inQuotes = true
+      inQuotes = true;
     } else if (ch === sep) {
-      out.push(cur)
-      cur = ''
+      out.push(cur);
+      cur = '';
     } else {
-      cur += ch
+      cur += ch;
     }
   }
-  out.push(cur)
-  return out
+  out.push(cur);
+  return out;
 }

@@ -5,35 +5,35 @@
  * 避免 UTC 切片把凌晨发行的歌曲算到前一天。
  * 无法识别时返回 undefined（渲染层隐藏发行时间行）。
  */
-const CN_OFFSET_MS = 8 * 3600_000
+const CN_OFFSET_MS = 8 * 3600_000;
 
 function pad(n: number): string {
-  return String(n).padStart(2, '0')
+  return String(n).padStart(2, '0');
 }
 
 export function normalizeReleaseDate(raw: string | undefined): string | undefined {
-  if (!raw) return undefined
-  const text = String(raw).trim()
-  if (!text) return undefined
+  if (!raw) return undefined;
+  const text = String(raw).trim();
+  if (!text) return undefined;
   // 时间戳：13 位为毫秒，10~12 位为秒（按位数判定，与正则口径一致）
   if (/^\d{10,13}$/.test(text)) {
-    const ms = text.length >= 13 ? Number(text) : Number(text) * 1000
-    if (!Number.isFinite(ms)) return undefined
-    const date = new Date(ms + CN_OFFSET_MS)
-    if (Number.isNaN(date.getTime())) return undefined
-    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
+    const ms = text.length >= 13 ? Number(text) : Number(text) * 1000;
+    if (!Number.isFinite(ms)) return undefined;
+    const date = new Date(ms + CN_OFFSET_MS);
+    if (Number.isNaN(date.getTime())) return undefined;
+    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
   }
   // 常见日期分隔格式
-  const match = text.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/)
-  if (!match) return undefined
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
+  const match = text.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
   if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
-    return undefined
+    return undefined;
   }
   // 回读校验：拦截 2 月 30 日这类日历上不存在的日期
-  const probe = new Date(Date.UTC(year, month - 1, day))
-  if (probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return undefined
-  return `${year}-${pad(month)}-${pad(day)}`
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return undefined;
+  return `${year}-${pad(month)}-${pad(day)}`;
 }

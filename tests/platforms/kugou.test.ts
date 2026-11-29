@@ -1,27 +1,27 @@
-import { afterEach, describe, it, expect, vi } from 'vitest'
-import { setDefaultTransports, type LogEntry, type LogTransport } from '@core/logging'
-import { KugouAdapter, type KugouApi, type KugouDevice } from '../../src/platforms/kugou'
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { setDefaultTransports, type LogEntry, type LogTransport } from '@core/logging';
+import { KugouAdapter, type KugouApi, type KugouDevice } from '../../src/platforms/kugou';
 
 /** 收集日志的内存传输 */
 class MemoryTransport implements LogTransport {
-  readonly name = 'memory'
-  entries: LogEntry[] = []
+  readonly name = 'memory';
+  entries: LogEntry[] = [];
   write(entry: LogEntry): void {
-    this.entries.push(entry)
+    this.entries.push(entry);
   }
 }
 
 afterEach(() => {
-  vi.unstubAllEnvs()
-  setDefaultTransports([])
-})
+  vi.unstubAllEnvs();
+  setDefaultTransports([]);
+});
 
 const DEVICE: KugouDevice = {
   guid: 'guid-1',
   mid: '123456789012345678901234567890',
   dev: 'ABCDEFGHIJ',
   dfid: 'DFID-1',
-}
+};
 
 function makeApi(overrides: Partial<KugouApi> = {}): KugouApi {
   return {
@@ -33,7 +33,7 @@ function makeApi(overrides: Partial<KugouApi> = {}): KugouApi {
     }),
     login_qr_check: async () => ({ status: 200, body: { data: { status: 1 } }, cookie: [] }),
     user_info: async () => {
-      throw { status: 502, body: { error_msg: '接口不可用' }, cookie: [] }
+      throw { status: 502, body: { error_msg: '接口不可用' }, cookie: [] };
     },
     user_detail: async () => ({
       status: 200,
@@ -56,30 +56,30 @@ function makeApi(overrides: Partial<KugouApi> = {}): KugouApi {
       cookie: [],
     }),
     ...overrides,
-  }
+  };
 }
 
 describe('KugouAdapter — 映射契约', () => {
   it('二维码登录：key 与图片正确映射', async () => {
-    const adapter = new KugouAdapter(makeApi(), DEVICE)
-    const ticket = await adapter.createQrLogin()
-    expect(ticket).toEqual({ key: 'key-1', qrBase64: 'data:image/png;base64,AAAA' })
-  })
+    const adapter = new KugouAdapter(makeApi(), DEVICE);
+    const ticket = await adapter.createQrLogin();
+    expect(ticket).toEqual({ key: 'key-1', qrBase64: 'data:image/png;base64,AAAA' });
+  });
 
   it('二维码登录：无 dfid 时先注册设备', async () => {
     const register = vi.fn(async () => ({
       status: 200,
       body: { data: { dfid: 'DFID-2' } },
       cookie: [],
-    }))
-    const api = makeApi({ register_dev: register })
-    const adapter = new KugouAdapter(api, { ...DEVICE, dfid: undefined })
-    await adapter.createQrLogin()
-    expect(register).toHaveBeenCalledTimes(1)
+    }));
+    const api = makeApi({ register_dev: register });
+    const adapter = new KugouAdapter(api, { ...DEVICE, dfid: undefined });
+    await adapter.createQrLogin();
+    expect(register).toHaveBeenCalledTimes(1);
     // 注册成功后再次出码不再重复注册
-    await adapter.createQrLogin()
-    expect(register).toHaveBeenCalledTimes(1)
-  })
+    await adapter.createQrLogin();
+    expect(register).toHaveBeenCalledTimes(1);
+  });
 
   it('二维码轮询：0→expired、2→scanned、1→waiting、4→success+cookie', async () => {
     for (const [status, result] of [
@@ -89,8 +89,8 @@ describe('KugouAdapter — 映射契约', () => {
     ] as const) {
       const api = makeApi({
         login_qr_check: async () => ({ status: 200, body: { data: { status } }, cookie: [] }),
-      })
-      expect(await new KugouAdapter(api, DEVICE).checkQrLogin('key-1')).toEqual({ status: result })
+      });
+      expect(await new KugouAdapter(api, DEVICE).checkQrLogin('key-1')).toEqual({ status: result });
     }
     const api = makeApi({
       login_qr_check: async () => ({
@@ -98,23 +98,23 @@ describe('KugouAdapter — 映射契约', () => {
         body: { data: { status: 4, token: 'tok-1', userid: 456 } },
         cookie: [],
       }),
-    })
+    });
     expect(await new KugouAdapter(api, DEVICE).checkQrLogin('key-1')).toEqual({
       status: 'success',
       cookie: 'token=tok-1;userid=456',
-    })
-  })
+    });
+  });
 
   it('账号信息映射；无 userId 返回 null', async () => {
-    const ok = await new KugouAdapter(makeApi(), DEVICE).getLoginStatus('token=t;userid=123')
-    expect(ok).toEqual({ platform: 'kugou', userId: '123', nickname: '测试' })
+    const ok = await new KugouAdapter(makeApi(), DEVICE).getLoginStatus('token=t;userid=123');
+    expect(ok).toEqual({ platform: 'kugou', userId: '123', nickname: '测试' });
 
     const none = await new KugouAdapter(
       makeApi({ user_detail: async () => ({ status: 200, body: { data: {} }, cookie: [] }) }),
       DEVICE,
-    ).getLoginStatus('bad')
-    expect(none).toBeNull()
-  })
+    ).getLoginStatus('bad');
+    expect(none).toBeNull();
+  });
 
   it('登录态：优先 get_my_userinfo 的平铺字段', async () => {
     const api = makeApi({
@@ -123,73 +123,73 @@ describe('KugouAdapter — 映射契约', () => {
         body: { data: { userid: 789, nickname: '平铺昵称' } },
         cookie: [],
       }),
-    })
-    const account = await new KugouAdapter(api, DEVICE).getLoginStatus('token=t;userid=789')
-    expect(account).toEqual({ platform: 'kugou', userId: '789', nickname: '平铺昵称' })
-  })
+    });
+    const account = await new KugouAdapter(api, DEVICE).getLoginStatus('token=t;userid=789');
+    expect(account).toEqual({ platform: 'kugou', userId: '789', nickname: '平铺昵称' });
+  });
 
   it('登录态：两接口失败时凭证 userid 兜底', async () => {
     const api = makeApi({
       user_info: async () => {
-        throw { status: 502, body: { error_msg: '不可用' }, cookie: [] }
+        throw { status: 502, body: { error_msg: '不可用' }, cookie: [] };
       },
       user_detail: async () => {
-        throw { status: 502, body: { error_msg: '也不可用' }, cookie: [] }
+        throw { status: 502, body: { error_msg: '也不可用' }, cookie: [] };
       },
-    })
-    const account = await new KugouAdapter(api, DEVICE).getLoginStatus('token=t;userid=555')
-    expect(account).toEqual({ platform: 'kugou', userId: '555', nickname: '酷狗用户' })
-  })
+    });
+    const account = await new KugouAdapter(api, DEVICE).getLoginStatus('token=t;userid=555');
+    expect(account).toEqual({ platform: 'kugou', userId: '555', nickname: '酷狗用户' });
+  });
 
   it('登录态：会话失效错误码不兜底，抛平台错误', async () => {
     const api = makeApi({
       user_info: async () => {
-        throw { status: 502, body: { error_code: 20017, error_msg: '设备不匹配' }, cookie: [] }
+        throw { status: 502, body: { error_code: 20017, error_msg: '设备不匹配' }, cookie: [] };
       },
       user_detail: async () => {
-        throw { status: 502, body: { error_code: 20017, error_msg: '设备不匹配' }, cookie: [] }
+        throw { status: 502, body: { error_code: 20017, error_msg: '设备不匹配' }, cookie: [] };
       },
-    })
+    });
     await expect(
       new KugouAdapter(api, DEVICE).getLoginStatus('token=t;userid=555'),
-    ).rejects.toThrow('设备不匹配')
-  })
+    ).rejects.toThrow('设备不匹配');
+  });
 
   it('接口失败落 error 日志：开发模式含出入参，token 脱敏', async () => {
-    vi.stubEnv('NODE_ENV', 'development')
-    const memory = new MemoryTransport()
-    setDefaultTransports([memory])
+    vi.stubEnv('NODE_ENV', 'development');
+    const memory = new MemoryTransport();
+    setDefaultTransports([memory]);
 
     const api = makeApi({
       user_playlist: async () => {
-        throw { status: 502, body: { error_code: 500, error_msg: '接口不可用' }, cookie: [] }
+        throw { status: 502, body: { error_code: 500, error_msg: '接口不可用' }, cookie: [] };
       },
-    })
+    });
     await expect(
       new KugouAdapter(api, DEVICE).getUserPlaylists('token=t1;userid=555', '555'),
-    ).rejects.toThrow('接口不可用')
+    ).rejects.toThrow('接口不可用');
 
-    const entry = memory.entries.find((e) => e.event === 'http.call' && e.level === 'error')
-    expect(entry).toBeDefined()
-    expect(entry!.module).toBe('platform.kugou')
-    expect(entry!.context).toMatchObject({ method: 'kugou', url: 'user_playlist' })
+    const entry = memory.entries.find((e) => e.event === 'http.call' && e.level === 'error');
+    expect(entry).toBeDefined();
+    expect(entry!.module).toBe('platform.kugou');
+    expect(entry!.context).toMatchObject({ method: 'kugou', url: 'user_playlist' });
 
     const requestBody = JSON.parse(entry!.context!.requestBody as string) as Record<
       string,
       unknown
-    >
+    >;
     // 敏感 cookie 子树整体掩码（沿用现有脱敏语义），凭证值绝不明文出现
-    expect(JSON.stringify(requestBody)).not.toContain('t1')
-    expect(JSON.stringify(requestBody)).not.toContain('555')
-    expect(requestBody.cookie).toBe('[object Object]')
-    expect(typeof requestBody.page).toBe('number')
+    expect(JSON.stringify(requestBody)).not.toContain('t1');
+    expect(JSON.stringify(requestBody)).not.toContain('555');
+    expect(requestBody.cookie).toBe('[object Object]');
+    expect(typeof requestBody.page).toBe('number');
 
     const responseBody = JSON.parse(entry!.context!.responseBody as string) as Record<
       string,
       unknown
-    >
-    expect((responseBody.body as Record<string, unknown>).error_code).toBe(500)
-  })
+    >;
+    expect((responseBody.body as Record<string, unknown>).error_code).toBe(500);
+  });
 
   it('歌单列表映射：id/name/songCount/coverUrl/webUrl', async () => {
     const api = makeApi({
@@ -212,8 +212,8 @@ describe('KugouAdapter — 映射契约', () => {
         },
         cookie: [],
       }),
-    })
-    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1')
+    });
+    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1');
     expect(list).toEqual([
       {
         id: '5',
@@ -228,8 +228,8 @@ describe('KugouAdapter — 映射契约', () => {
           type: '0',
         },
       },
-    ])
-  })
+    ]);
+  });
 
   it('歌单列表过滤：收藏的他人歌单（type=1）不显示，自建/系统歌单保留', async () => {
     const api = makeApi({
@@ -247,10 +247,10 @@ describe('KugouAdapter — 映射契约', () => {
         },
         cookie: [],
       }),
-    })
-    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1')
-    expect(list.map((p) => p.name)).toEqual(['默认收藏', '我喜欢', '自建歌单'])
-  })
+    });
+    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1');
+    expect(list.map((p) => p.name)).toEqual(['默认收藏', '我喜欢', '自建歌单']);
+  });
 
   it('歌单列表映射：带 encode_gcid 时优先用官方分享页 songlist 链接（自建/收藏通用）', async () => {
     const api = makeApi({
@@ -281,19 +281,19 @@ describe('KugouAdapter — 映射契约', () => {
         },
         cookie: [],
       }),
-    })
-    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1')
+    });
+    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1');
     // 自建歌单：创建者 uid 用登录用户兜底
     expect(list[0].webUrl).toBe(
       'https://www.kugou.com/songlist/gcid_3zco8lfbz7z0f8/' +
         '?src_cid=3zco8lfbz7z0f8&uid=1&chl=link&iszlist=1',
-    )
+    );
     // 条目提供 list_create_userid 时优先使用
     expect(list[1].webUrl).toBe(
       'https://www.kugou.com/songlist/gcid_abcdefgh1234/' +
         '?src_cid=abcdefgh1234&uid=666646761&chl=link&iszlist=1',
-    )
-  })
+    );
+  });
 
   it('歌单列表映射：gcid 为旧格式 collection_3_xxx 时不拼 songlist 链接', async () => {
     const api = makeApi({
@@ -301,18 +301,16 @@ describe('KugouAdapter — 映射契约', () => {
         status: 200,
         body: {
           data: {
-            info: [
-              { listid: 5, name: 'x', count: 1, type: 0, encode_gcid: 'collection_3_1_4_0' },
-            ],
+            info: [{ listid: 5, name: 'x', count: 1, type: 0, encode_gcid: 'collection_3_1_4_0' }],
           },
         },
         cookie: [],
       }),
-    })
-    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1')
+    });
+    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1');
     // 旧格式 gcid 不可用：自建歌单回退到客户端分享落地页，绝不能拼出 songlist/collection_3_xxx
-    expect(list[0].webUrl).not.toContain('songlist')
-  })
+    expect(list[0].webUrl).not.toContain('songlist');
+  });
 
   it('歌单列表映射：自建歌单无 specialid，用官方分享页链接补 webUrl', async () => {
     const api = makeApi({
@@ -323,8 +321,8 @@ describe('KugouAdapter — 映射契约', () => {
         },
         cookie: [],
       }),
-    })
-    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1')
+    });
+    const list = await new KugouAdapter(api, DEVICE).getUserPlaylists('c', '1');
     expect(list).toEqual([
       {
         id: '5',
@@ -342,11 +340,11 @@ describe('KugouAdapter — 映射契约', () => {
         ownerId: '1',
         extraIds: { type: '0' },
       },
-    ])
-  })
+    ]);
+  });
 
   it('歌单歌曲映射：文件名解析、timelen 毫秒、封面占位、fileid 缓存', async () => {
-    const del = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }))
+    const del = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }));
     const api = makeApi({
       user_playlist: async () => ({
         status: 200,
@@ -376,9 +374,9 @@ describe('KugouAdapter — 映射契约', () => {
         cookie: [],
       }),
       playlist_tracks_del: del,
-    })
-    const adapter = new KugouAdapter(api, DEVICE)
-    const songs = await adapter.getPlaylistSongs('c', '5')
+    });
+    const adapter = new KugouAdapter(api, DEVICE);
+    const songs = await adapter.getPlaylistSongs('c', '5');
     expect(songs).toEqual([
       {
         id: 'abc123',
@@ -389,13 +387,11 @@ describe('KugouAdapter — 映射契约', () => {
         durationMs: 269000,
         identifiers: { albumId: '77', fileId: '1001', mixSongId: '88' },
       },
-    ])
+    ]);
     // fileid 缓存生效：删歌直接映射，不再拉取歌单歌曲
-    await adapter.removeSongsFromPlaylist('c', '5', ['abc123'])
-    expect(del).toHaveBeenCalledWith(
-      expect.objectContaining({ listid: '5', fileids: '1001' }),
-    )
-  })
+    await adapter.removeSongsFromPlaylist('c', '5', ['abc123']);
+    expect(del).toHaveBeenCalledWith(expect.objectContaining({ listid: '5', fileids: '1001' }));
+  });
 
   it('歌单歌曲：singerinfo 数组优先，封面缺失回退官方图床', async () => {
     const api = makeApi({
@@ -421,16 +417,16 @@ describe('KugouAdapter — 映射契约', () => {
         },
         cookie: [],
       }),
-    })
-    const songs = await new KugouAdapter(api, DEVICE).getPlaylistSongs('c', '5')
+    });
+    const songs = await new KugouAdapter(api, DEVICE).getPlaylistSongs('c', '5');
     expect(songs[0]).toMatchObject({
       id: 'abc123',
       title: '晴天',
       artist: '周杰伦 / 费玉清',
       coverUrl: 'https://imge.kugou.com/stdmusic/240/abc123.jpg',
       durationMs: 269000,
-    })
-  })
+    });
+  });
 
   it('歌单歌曲：微秒脏时长归一化（162000000 → 2:42），离谱值置空', async () => {
     const api = makeApi({
@@ -451,14 +447,14 @@ describe('KugouAdapter — 映射契约', () => {
         },
         cookie: [],
       }),
-    })
-    const songs = await new KugouAdapter(api, DEVICE).getPlaylistSongs('c', '5')
-    expect(songs[0].durationMs).toBe(162000)
-    expect(songs[0].title).toBe('Ngẫu Hứng')
-    expect(songs[0].artist).toBe('Hoaprox')
+    });
+    const songs = await new KugouAdapter(api, DEVICE).getPlaylistSongs('c', '5');
+    expect(songs[0].durationMs).toBe(162000);
+    expect(songs[0].title).toBe('Ngẫu Hứng');
+    expect(songs[0].artist).toBe('Hoaprox');
     // 换算后仍超 2 小时（90000s）的离谱值置空
-    expect(songs[1].durationMs).toBeUndefined()
-  })
+    expect(songs[1].durationMs).toBeUndefined();
+  });
 
   it('歌单歌曲：收藏歌单直接走公开歌单接口，不调云歌单接口', async () => {
     const fallback = vi.fn(async () => ({
@@ -473,8 +469,8 @@ describe('KugouAdapter — 映射契约', () => {
         },
       },
       cookie: [],
-    }))
-    const newApi = vi.fn(async () => ({ status: 200, body: { data: { info: [] } }, cookie: [] }))
+    }));
+    const newApi = vi.fn(async () => ({ status: 200, body: { data: { info: [] } }, cookie: [] }));
     const api = makeApi({
       user_playlist: async () => ({
         status: 200,
@@ -489,29 +485,27 @@ describe('KugouAdapter — 映射契约', () => {
       }),
       playlist_track_all_new: newApi,
       playlist_track_all: fallback,
-    })
-    const adapter = new KugouAdapter(api, DEVICE)
-    const songs = await adapter.getPlaylistSongs('c', '5')
-    expect(newApi).not.toHaveBeenCalled()
-    expect(fallback).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'collection_3_1_4_0' }),
-    )
+    });
+    const adapter = new KugouAdapter(api, DEVICE);
+    const songs = await adapter.getPlaylistSongs('c', '5');
+    expect(newApi).not.toHaveBeenCalled();
+    expect(fallback).toHaveBeenCalledWith(expect.objectContaining({ id: 'collection_3_1_4_0' }));
     // 屏蔽位条目被过滤，仅映射真实歌曲
-    expect(songs).toHaveLength(1)
-    expect(songs[0]).toMatchObject({ id: 'def456', title: '后来', artist: '刘若英' })
-  })
+    expect(songs).toHaveLength(1);
+    expect(songs[0]).toMatchObject({ id: 'def456', title: '后来', artist: '刘若英' });
+  });
 
   it('歌单歌曲：收藏歌单公开接口返回空时回退云歌单接口', async () => {
     const fallback = vi.fn(async () => ({
       status: 200,
       body: { data: { songs: [] } },
       cookie: [],
-    }))
+    }));
     const newApi = vi.fn(async () => ({
       status: 200,
       body: { data: { info: [{ hash: 'DEF456', name: '刘若英 - 后来.mp3', timelen: 240000 }] } },
       cookie: [],
-    }))
+    }));
     const api = makeApi({
       user_playlist: async () => ({
         status: 200,
@@ -526,17 +520,13 @@ describe('KugouAdapter — 映射契约', () => {
       }),
       playlist_track_all: fallback,
       playlist_track_all_new: newApi,
-    })
-    const adapter = new KugouAdapter(api, DEVICE)
-    const songs = await adapter.getPlaylistSongs('c', '5')
-    expect(fallback).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'collection_3_1_4_0' }),
-    )
-    expect(newApi).toHaveBeenCalledWith(
-      expect.objectContaining({ listid: '5', type: 1 }),
-    )
-    expect(songs[0]).toMatchObject({ id: 'def456', title: '后来', artist: '刘若英' })
-  })
+    });
+    const adapter = new KugouAdapter(api, DEVICE);
+    const songs = await adapter.getPlaylistSongs('c', '5');
+    expect(fallback).toHaveBeenCalledWith(expect.objectContaining({ id: 'collection_3_1_4_0' }));
+    expect(newApi).toHaveBeenCalledWith(expect.objectContaining({ listid: '5', type: 1 }));
+    expect(songs[0]).toMatchObject({ id: 'def456', title: '后来', artist: '刘若英' });
+  });
 
   it('搜索映射：v2 接口 lists 为歌曲对象数组（flat），高亮清理、{size} 替换、结果缓存、分页透传', async () => {
     const search = vi.fn(async () => ({
@@ -559,10 +549,10 @@ describe('KugouAdapter — 映射契约', () => {
         },
       },
       cookie: [],
-    }))
-    const api = makeApi({ search })
-    const adapter = new KugouAdapter(api, DEVICE)
-    const songs = await adapter.searchSongs('c', '晴天', 20, 2)
+    }));
+    const api = makeApi({ search });
+    const adapter = new KugouAdapter(api, DEVICE);
+    const songs = await adapter.searchSongs('c', '晴天', 20, 2);
     expect(songs).toEqual([
       {
         id: 'abc123',
@@ -574,21 +564,21 @@ describe('KugouAdapter — 映射契约', () => {
         // 实测：SingerId 数字数组 → singerIds（点歌手名按 id 直达，无同名歧义）
         identifiers: { singerIds: ['3520'], albumId: '77', mixSongId: '88' },
       },
-    ])
+    ]);
     // 分页参数透传平台接口（page 从 1 起）
     expect(search).toHaveBeenCalledWith(
       expect.objectContaining({ keyword: '晴天', page: 2, pagesize: 20 }),
-    )
+    );
     // 搜索结果缓存的元数据支撑加歌
-    const add = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }))
-    const api2 = makeApi({ search: api.search, playlist_tracks_add: add })
-    const adapter2 = new KugouAdapter(api2, DEVICE)
-    await adapter2.searchSongs('c', '晴天')
-    await adapter2.addSongsToPlaylist('c', '99', ['abc123'])
+    const add = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }));
+    const api2 = makeApi({ search: api.search, playlist_tracks_add: add });
+    const adapter2 = new KugouAdapter(api2, DEVICE);
+    await adapter2.searchSongs('c', '晴天');
+    await adapter2.addSongsToPlaylist('c', '99', ['abc123']);
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({ listid: '99', data: '晴天|abc123|77|88' }),
-    )
-  })
+    );
+  });
 
   it('搜索映射：SingerId 为 0 的上游脏数据不进入 singerIds（点击回退名字搜索）', async () => {
     const api = makeApi({
@@ -612,12 +602,12 @@ describe('KugouAdapter — 映射契约', () => {
         },
         cookie: [],
       }),
-    })
-    const songs = await new KugouAdapter(api, DEVICE).searchSongs('c', '晴天')
-    expect(songs[0].artist).toBe('RyaVocal')
-    expect(songs[0].identifiers?.singerIds).toBeUndefined()
-    expect(songs[0].identifiers).toEqual({ albumId: '77', mixSongId: '88' })
-  })
+    });
+    const songs = await new KugouAdapter(api, DEVICE).searchSongs('c', '晴天');
+    expect(songs[0].artist).toBe('RyaVocal');
+    expect(songs[0].identifiers?.singerIds).toBeUndefined();
+    expect(songs[0].identifiers).toEqual({ albumId: '77', mixSongId: '88' });
+  });
 
   it('搜索映射：兼容嵌套数组协议版本（lists[0] 为歌曲数组）', async () => {
     const api = makeApi({
@@ -640,54 +630,54 @@ describe('KugouAdapter — 映射契约', () => {
         },
         cookie: [],
       }),
-    })
-    const adapter = new KugouAdapter(api, DEVICE)
-    const songs = await adapter.searchSongs('c', '晴天')
+    });
+    const adapter = new KugouAdapter(api, DEVICE);
+    const songs = await adapter.searchSongs('c', '晴天');
     expect(songs).toEqual([
       expect.objectContaining({ id: 'abc123', title: '晴天', artist: '周杰伦' }),
-    ])
-  })
+    ]);
+  });
 
   it('搜索错误分类：502 可重试、error_code=1002 限流', async () => {
     const retryable = new KugouAdapter(
       makeApi({
         search: async () => {
-          throw { status: 502, body: { error_msg: '网络错误' }, cookie: [] }
+          throw { status: 502, body: { error_msg: '网络错误' }, cookie: [] };
         },
       }),
       DEVICE,
-    )
+    );
     await expect(retryable.searchSongs('c', '晴天')).rejects.toMatchObject({
       message: '酷狗：网络错误',
       retryable: true,
       rateLimited: false,
-    })
+    });
 
     const limited = new KugouAdapter(
       makeApi({
         search: async () => {
-          throw { status: 502, body: { error_code: 1002, error_msg: '操作频繁' }, cookie: [] }
+          throw { status: 502, body: { error_code: 1002, error_msg: '操作频繁' }, cookie: [] };
         },
       }),
       DEVICE,
-    )
+    );
     await expect(limited.searchSongs('c', '晴天')).rejects.toMatchObject({
       message: '酷狗：操作频繁',
       retryable: true,
       rateLimited: true,
-    })
-  })
+    });
+  });
 
   it('创建歌单：返回新歌单 ID；失败抛异常', async () => {
-    const api = makeApi()
-    expect(await new KugouAdapter(api, DEVICE).createPlaylist('c', '新歌单')).toBe('99')
+    const api = makeApi();
+    expect(await new KugouAdapter(api, DEVICE).createPlaylist('c', '新歌单')).toBe('99');
 
     const bad = new KugouAdapter(
       makeApi({ playlist_add: async () => ({ status: 200, body: {}, cookie: [] }) }),
       DEVICE,
-    )
-    await expect(bad.createPlaylist('c', 'x')).rejects.toThrow('酷狗：创建歌单失败')
-  })
+    );
+    await expect(bad.createPlaylist('c', 'x')).rejects.toThrow('酷狗：创建歌单失败');
+  });
 
   it('创建歌单：响应未携带 listid（歌单实际已建）→ 回读歌单列表按名称兜底找回 id', async () => {
     // 回归：v5/add_list 部分协议版本不返回 listid，曾导致「说失败但歌单已创建」
@@ -698,49 +688,47 @@ describe('KugouAdapter — 映射契约', () => {
         body: { data: { info: [{ listid: 666, name: 'Coding Playlist' }] } },
         cookie: [],
       }),
-    })
-    const adapter = new KugouAdapter(api, DEVICE)
-    expect(await adapter.createPlaylist('c', 'Coding Playlist')).toBe('666')
-  })
+    });
+    const adapter = new KugouAdapter(api, DEVICE);
+    expect(await adapter.createPlaylist('c', 'Coding Playlist')).toBe('666');
+  });
 
   it('创建歌单：响应无 listid 且列表同步延迟 → 稍等重试后按名称兜底', async () => {
-    let calls = 0
+    let calls = 0;
     const api = makeApi({
       playlist_add: async () => ({ status: 200, body: { status: 1 }, cookie: [] }),
       user_playlist: async () => {
-        calls++
+        calls++;
         return {
           status: 200,
           body: {
             data: { info: calls === 1 ? [] : [{ listid: 777, name: '延迟歌单' }] },
           },
           cookie: [],
-        }
+        };
       },
-    })
-    const adapter = new KugouAdapter(api, DEVICE)
-    expect(await adapter.createPlaylist('c', '延迟歌单')).toBe('777')
-    expect(calls).toBe(2)
-  })
+    });
+    const adapter = new KugouAdapter(api, DEVICE);
+    expect(await adapter.createPlaylist('c', '延迟歌单')).toBe('777');
+    expect(calls).toBe(2);
+  });
 
   it('创建歌单：listid 为 0 视为无效，回读兜底；列表也没有 → 抛错', async () => {
     const api = makeApi({
       playlist_add: async () => ({ status: 200, body: { data: { listid: 0 } }, cookie: [] }),
-    })
+    });
     await expect(new KugouAdapter(api, DEVICE).createPlaylist('c', '幽灵歌单')).rejects.toThrow(
       '酷狗：创建歌单失败',
-    )
-  })
+    );
+  });
 
   it('添加歌曲：元数据缓存 miss 时抛明确错误', async () => {
-    const adapter = new KugouAdapter(makeApi(), DEVICE)
-    await expect(adapter.addSongsToPlaylist('c', '99', ['unknown'])).rejects.toThrow(
-      '缺少元数据',
-    )
-  })
+    const adapter = new KugouAdapter(makeApi(), DEVICE);
+    await expect(adapter.addSongsToPlaylist('c', '99', ['unknown'])).rejects.toThrow('缺少元数据');
+  });
 
   it('重命名歌单：索引 miss 时重拉列表并携带 total_ver', async () => {
-    const update = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }))
+    const update = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }));
     const api = makeApi({
       user_playlist: async () => ({
         status: 200,
@@ -752,50 +740,50 @@ describe('KugouAdapter — 映射契约', () => {
         cookie: [],
       }),
       playlist_update: update,
-    })
-    const adapter = new KugouAdapter(api, DEVICE)
-    await adapter.renamePlaylist('c', '5', '新名字')
+    });
+    const adapter = new KugouAdapter(api, DEVICE);
+    await adapter.renamePlaylist('c', '5', '新名字');
     expect(update).toHaveBeenCalledWith(
       expect.objectContaining({ listid: '5', name: '新名字', type: 0, total_ver: 7 }),
-    )
-  })
+    );
+  });
 
   it('删除歌单：透传歌单 id', async () => {
-    const del = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }))
-    const api = makeApi({ playlist_del: del })
-    await new KugouAdapter(api, DEVICE).deletePlaylist('c', '99')
-    expect(del).toHaveBeenCalledWith(expect.objectContaining({ listid: '99' }))
-  })
+    const del = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }));
+    const api = makeApi({ playlist_del: del });
+    await new KugouAdapter(api, DEVICE).deletePlaylist('c', '99');
+    expect(del).toHaveBeenCalledWith(expect.objectContaining({ listid: '99' }));
+  });
 
   it('保活：login_token 续期返回新凭证；失败回退登录态校验', async () => {
-    const ok = await new KugouAdapter(makeApi(), DEVICE).keepAlive('token=t1;userid=123')
-    expect(ok).toEqual({ alive: true, cookie: 'token=t2;userid=123;t1=t1-1' })
+    const ok = await new KugouAdapter(makeApi(), DEVICE).keepAlive('token=t1;userid=123');
+    expect(ok).toEqual({ alive: true, cookie: 'token=t2;userid=123;t1=t1-1' });
 
     const fallback = new KugouAdapter(
       makeApi({
         login_token: async () => {
-          throw { status: 502, body: { error_msg: '刷新失败' }, cookie: [] }
+          throw { status: 502, body: { error_msg: '刷新失败' }, cookie: [] };
         },
       }),
       DEVICE,
-    )
-    expect(await fallback.keepAlive('token=t1;userid=123')).toEqual({ alive: true })
+    );
+    expect(await fallback.keepAlive('token=t1;userid=123')).toEqual({ alive: true });
 
     const dead = new KugouAdapter(
       makeApi({
         login_token: async () => {
-          throw { status: 502, body: { error_code: 20017, error_msg: '设备不匹配' }, cookie: [] }
+          throw { status: 502, body: { error_code: 20017, error_msg: '设备不匹配' }, cookie: [] };
         },
       }),
       DEVICE,
-    )
-    expect(await dead.keepAlive('token=t1;userid=123')).toEqual({ alive: false })
-  })
+    );
+    expect(await dead.keepAlive('token=t1;userid=123')).toEqual({ alive: false });
+  });
 
   it('空响应不抛异常，返回空数组；未知歌单抛错', async () => {
-    const adapter = new KugouAdapter(makeApi(), DEVICE)
-    expect(await adapter.getUserPlaylists('c', '1')).toEqual([])
-    expect(await adapter.searchSongs('c', 'x')).toEqual([])
-    await expect(adapter.getPlaylistSongs('c', 'nonexistent')).rejects.toThrow('找不到歌单')
-  })
-})
+    const adapter = new KugouAdapter(makeApi(), DEVICE);
+    expect(await adapter.getUserPlaylists('c', '1')).toEqual([]);
+    expect(await adapter.searchSongs('c', 'x')).toEqual([]);
+    await expect(adapter.getPlaylistSongs('c', 'nonexistent')).rejects.toThrow('找不到歌单');
+  });
+});

@@ -1,6 +1,6 @@
-import { artistExactMatch, extractVersionTag, normalize } from './matchSong'
-import type { MatchQuery } from '@core/models/match'
-import type { PlatformSong } from '@core/models/platform'
+import { artistExactMatch, extractVersionTag, normalize } from './matchSong';
+import type { MatchQuery } from '@core/models/match';
+import type { PlatformSong } from '@core/models/platform';
 
 /**
  * 金标准判定：标题归一化精确相等 + 歌手归一化精确相等 = 同一首歌，自动选择；
@@ -10,39 +10,39 @@ import type { PlatformSong } from '@core/models/platform'
 export type CandidateDisposition =
   | { kind: 'exact'; songId: string }
   | { kind: 'title-only'; candidates: PlatformSong[] }
-  | { kind: 'variant' }
+  | { kind: 'variant' };
 
 export function classifyCandidates(
   query: MatchQuery,
   candidates: PlatformSong[],
 ): CandidateDisposition {
-  const queryTitle = normalize(query.title)
-  const queryArtist = query.artist ? normalize(query.artist) : ''
+  const queryTitle = normalize(query.title);
+  const queryArtist = query.artist ? normalize(query.artist) : '';
 
-  const titleMatches = candidates.filter((c) => normalize(c.title) === queryTitle)
+  const titleMatches = candidates.filter((c) => normalize(c.title) === queryTitle);
 
   if (queryArtist) {
-    const exact = titleMatches.filter((c) => artistExactMatch(queryArtist, c.artist))
+    const exact = titleMatches.filter((c) => artistExactMatch(queryArtist, c.artist));
     if (exact.length > 0) {
-      return { kind: 'exact', songId: pickBestVersion(exact, query) }
+      return { kind: 'exact', songId: pickBestVersion(exact, query) };
     }
     // 搜索反向验证：候选标题 == query 歌手 且 候选歌手 == query 歌名，
     // 说明字段顺序相反，平台搜索已给出正确收录，直接采纳。
     const reversed = candidates.filter(
       (c) => normalize(c.title) === queryArtist && artistExactMatch(query.title, c.artist),
-    )
+    );
     if (reversed.length > 0) {
-      return { kind: 'exact', songId: pickBestVersion(reversed, query) }
+      return { kind: 'exact', songId: pickBestVersion(reversed, query) };
     }
   } else if (titleMatches.length === 1) {
-    return { kind: 'exact', songId: titleMatches[0].id }
+    return { kind: 'exact', songId: titleMatches[0].id };
   }
 
   if (titleMatches.length > 0) {
-    return { kind: 'title-only', candidates: titleMatches }
+    return { kind: 'title-only', candidates: titleMatches };
   }
 
-  return { kind: 'variant' }
+  return { kind: 'variant' };
 }
 
 /**
@@ -51,23 +51,23 @@ export function classifyCandidates(
  * 无符合条件的候选时回退全部，再按时长最接近 query 者选择。
  */
 function pickBestVersion(songs: PlatformSong[], query: MatchQuery): string {
-  if (songs.length === 1) return songs[0].id
-  const queryTag = extractVersionTag(query.title)
+  if (songs.length === 1) return songs[0].id;
+  const queryTag = extractVersionTag(query.title);
   const preferred = songs.filter((s) => {
-    const candidateTag = extractVersionTag(s.title)
-    return queryTag ? candidateTag === queryTag : candidateTag === undefined
-  })
-  const pool = preferred.length > 0 ? preferred : songs
-  return pickByDuration(pool, query)
+    const candidateTag = extractVersionTag(s.title);
+    return queryTag ? candidateTag === queryTag : candidateTag === undefined;
+  });
+  const pool = preferred.length > 0 ? preferred : songs;
+  return pickByDuration(pool, query);
 }
 
 /** 按时长最接近 query 者选择 */
 function pickByDuration(songs: PlatformSong[], query: MatchQuery): string {
-  if (songs.length === 1 || query.durationMs === undefined) return songs[0].id
-  const target = query.durationMs
+  if (songs.length === 1 || query.durationMs === undefined) return songs[0].id;
+  const target = query.durationMs;
   return songs.reduce((best, s) => {
-    const d = Math.abs((s.durationMs ?? Infinity) - target)
-    const bd = Math.abs((best.durationMs ?? Infinity) - target)
-    return d < bd ? s : best
-  }).id
+    const d = Math.abs((s.durationMs ?? Infinity) - target);
+    const bd = Math.abs((best.durationMs ?? Infinity) - target);
+    return d < bd ? s : best;
+  }).id;
 }

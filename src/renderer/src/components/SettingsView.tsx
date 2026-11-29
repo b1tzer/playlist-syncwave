@@ -1,23 +1,28 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { createRendererLogger } from '../logging/rendererLogger'
-import { LOCALES, useI18n } from '../i18n'
-import ToggleSwitch from './ToggleSwitch'
-import Tooltip from './Tooltip'
-import { notify } from './toast'
-import { notifyError } from '../utils/notifyError'
-import { applyTheme, isTheme, DEFAULT_THEME, type Theme } from '../theme'
-import { SYNC_TUNING_DEFAULTS, SYNC_TUNING_RANGE, THRESHOLD_PRESETS, type ThresholdPreset } from '@core/sync/tuning'
-import type { UpdateStatus } from '../../../preload/index'
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createRendererLogger } from '../logging/rendererLogger';
+import { LOCALES, useI18n } from '../i18n';
+import ToggleSwitch from './ToggleSwitch';
+import Tooltip from './Tooltip';
+import { notify } from './toast';
+import { notifyError } from '../utils/notifyError';
+import { applyTheme, isTheme, DEFAULT_THEME, type Theme } from '../theme';
+import {
+  SYNC_TUNING_DEFAULTS,
+  SYNC_TUNING_RANGE,
+  THRESHOLD_PRESETS,
+  type ThresholdPreset,
+} from '@core/sync/tuning';
+import type { UpdateStatus } from '../../../preload/index';
 
-const log = createRendererLogger('renderer.settings')
+const log = createRendererLogger('renderer.settings');
 
 interface SettingRowProps {
-  icon: string
-  title: string
-  description: string
-  children?: ReactNode
+  icon: string;
+  title: string;
+  description: string;
+  children?: ReactNode;
   /** 控件下方补充内容（如更新状态行） */
-  extra?: ReactNode
+  extra?: ReactNode;
 }
 
 function SettingRow({ icon, title, description, children, extra }: SettingRowProps) {
@@ -35,7 +40,7 @@ function SettingRow({ icon, title, description, children, extra }: SettingRowPro
       </div>
       {extra && <div className="mt-2 pl-8">{extra}</div>}
     </div>
-  )
+  );
 }
 
 const SECTION_ORDER = [
@@ -45,236 +50,246 @@ const SECTION_ORDER = [
   { id: 'advanced', labelKey: 'settings.sectionAdvanced' },
   { id: 'data', labelKey: 'settings.sectionData' },
   { id: 'about', labelKey: 'settings.sectionAbout' },
-] as const
+] as const;
 
-type SectionId = (typeof SECTION_ORDER)[number]['id']
+type SectionId = (typeof SECTION_ORDER)[number]['id'];
 
 interface RowDef {
-  section: SectionId
-  icon: string
-  title: string
-  desc: string
-  control: ReactNode
-  extra?: ReactNode
+  section: SectionId;
+  icon: string;
+  title: string;
+  desc: string;
+  control: ReactNode;
+  extra?: ReactNode;
 }
 
 /** 当前阈值映射到最近的语义预设档位（历史自定义值取最近档） */
 function nearestPreset(value: number): ThresholdPreset {
   return (Object.keys(THRESHOLD_PRESETS) as ThresholdPreset[]).reduce((best, cur) =>
-    Math.abs(THRESHOLD_PRESETS[cur] - value) < Math.abs(THRESHOLD_PRESETS[best] - value) ? cur : best,
-  )
+    Math.abs(THRESHOLD_PRESETS[cur] - value) < Math.abs(THRESHOLD_PRESETS[best] - value)
+      ? cur
+      : best,
+  );
 }
 
-const PRESET_LABEL_KEYS: Record<ThresholdPreset, 'settings.matchLoose' | 'settings.matchBalanced' | 'settings.matchStrict'> = {
+const PRESET_LABEL_KEYS: Record<
+  ThresholdPreset,
+  'settings.matchLoose' | 'settings.matchBalanced' | 'settings.matchStrict'
+> = {
   loose: 'settings.matchLoose',
   balanced: 'settings.matchBalanced',
   strict: 'settings.matchStrict',
-}
+};
 
 export default function SettingsView() {
-  const { t, locale, setLocale } = useI18n()
-  const [autoLaunch, setAutoLaunch] = useState(false)
-  const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(true)
-  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
-  const [syncThreshold, setSyncThreshold] = useState(SYNC_TUNING_DEFAULTS.threshold)
-  const [syncRetries, setSyncRetries] = useState(SYNC_TUNING_DEFAULTS.searchRetries)
-  const [syncInterval, setSyncInterval] = useState(SYNC_TUNING_DEFAULTS.searchIntervalMs)
-  const [proxyUrl, setProxyUrl] = useState('')
-  const [proxyDraft, setProxyDraft] = useState('')
-  const [proxyTesting, setProxyTesting] = useState(false)
+  const { t, locale, setLocale } = useI18n();
+  const [autoLaunch, setAutoLaunch] = useState(false);
+  const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(true);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [syncThreshold, setSyncThreshold] = useState(SYNC_TUNING_DEFAULTS.threshold);
+  const [syncRetries, setSyncRetries] = useState(SYNC_TUNING_DEFAULTS.searchRetries);
+  const [syncInterval, setSyncInterval] = useState(SYNC_TUNING_DEFAULTS.searchIntervalMs);
+  const [proxyUrl, setProxyUrl] = useState('');
+  const [proxyDraft, setProxyDraft] = useState('');
+  const [proxyTesting, setProxyTesting] = useState(false);
   /** 已通过连通性测试的代理地址；仅当与当前输入一致时才允许应用 */
-  const [proxyTestedOk, setProxyTestedOk] = useState('')
+  const [proxyTestedOk, setProxyTestedOk] = useState('');
   /** Apply 按钮悬浮即时提示（未测通过时显示引导语，锚点 = 按钮底边中心） */
-  const [proxyApplyTip, setProxyApplyTip] = useState<{ x: number; y: number; text: string } | null>(null)
+  const [proxyApplyTip, setProxyApplyTip] = useState<{ x: number; y: number; text: string } | null>(
+    null,
+  );
   const [theme, setTheme] = useState<Theme>(() => {
-    const saved = window.electronAPI.initialSettings?.theme
-    return isTheme(saved) ? saved : DEFAULT_THEME
-  })
-  const [version, setVersion] = useState('')
-  const [search, setSearch] = useState('')
-  const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [cacheConfirm, setCacheConfirm] = useState(false)
+    const saved = window.electronAPI.initialSettings?.theme;
+    return isTheme(saved) ? saved : DEFAULT_THEME;
+  });
+  const [version, setVersion] = useState('');
+  const [search, setSearch] = useState('');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [cacheConfirm, setCacheConfirm] = useState(false);
   /** 设置从 SQLite 恢复完成前，防抖 effect 不回写 */
-  const restoredRef = useRef(false)
-  const cacheConfirmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const restoredRef = useRef(false);
+  const cacheConfirmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   // --- 代理 ---
 
   /** 代理必须先测后用：仅当当前输入与已测通过的地址一致才可应用（点击拦截 + Enter 双保险） */
-  const proxyTestPassed = proxyDraft.trim() !== '' && proxyDraft.trim() === proxyTestedOk
+  const proxyTestPassed = proxyDraft.trim() !== '' && proxyDraft.trim() === proxyTestedOk;
 
   const handleProxyApply = async () => {
     if (!proxyTestPassed) {
-      notify('warning', t('settings.proxyTestFirst'))
-      return
+      notify('warning', t('settings.proxyTestFirst'));
+      return;
     }
     try {
-      await window.electronAPI.proxy.set(proxyDraft.trim())
-      setProxyUrl(proxyDraft.trim())
-      log.info('settings.proxy-apply', '代理已应用', { url: proxyDraft.trim() })
-      notify('success', t('settings.proxyApplied'))
+      await window.electronAPI.proxy.set(proxyDraft.trim());
+      setProxyUrl(proxyDraft.trim());
+      log.info('settings.proxy-apply', '代理已应用', { url: proxyDraft.trim() });
+      notify('success', t('settings.proxyApplied'));
     } catch (e) {
-      log.error('settings.proxy-apply-failed', '应用代理失败', e)
-      notifyError(e, t('settings.proxyApplyFailed'))
+      log.error('settings.proxy-apply-failed', '应用代理失败', e);
+      notifyError(e, t('settings.proxyApplyFailed'));
     }
-  }
+  };
 
   const handleProxyClear = async () => {
     try {
-      await window.electronAPI.proxy.set('')
-      setProxyUrl('')
-      setProxyDraft('')
-      setProxyTestedOk('')
-      log.info('settings.proxy-clear', '代理已清除')
-      notify('success', t('settings.proxyCleared'))
+      await window.electronAPI.proxy.set('');
+      setProxyUrl('');
+      setProxyDraft('');
+      setProxyTestedOk('');
+      log.info('settings.proxy-clear', '代理已清除');
+      notify('success', t('settings.proxyCleared'));
     } catch (e) {
-      log.error('settings.proxy-clear-failed', '清除代理失败', e)
-      notifyError(e, t('settings.proxyApplyFailed'))
+      log.error('settings.proxy-clear-failed', '清除代理失败', e);
+      notifyError(e, t('settings.proxyApplyFailed'));
     }
-  }
+  };
 
   const handleProxyTest = async () => {
-    const url = proxyDraft.trim()
-    if (!url || proxyTesting) return
-    setProxyTesting(true)
+    const url = proxyDraft.trim();
+    if (!url || proxyTesting) return;
+    setProxyTesting(true);
     try {
-      const result = await window.electronAPI.proxy.test(url)
+      const result = await window.electronAPI.proxy.test(url);
       if (result.ok) {
-        setProxyTestedOk(url)
-        log.info('settings.proxy-test-ok', '代理连通性测试通过', { latencyMs: result.latencyMs })
-        notify('success', t('settings.proxyTestOk', { ms: String(result.latencyMs ?? 0) }))
+        setProxyTestedOk(url);
+        log.info('settings.proxy-test-ok', '代理连通性测试通过', { latencyMs: result.latencyMs });
+        notify('success', t('settings.proxyTestOk', { ms: String(result.latencyMs ?? 0) }));
       } else {
-        setProxyTestedOk('')
-        log.warn('settings.proxy-test-failed', '代理连通性测试失败', { error: result.error })
-        notifyError(new Error(result.error ?? 'proxy test failed'), t('settings.proxyTestFailed'))
+        setProxyTestedOk('');
+        log.warn('settings.proxy-test-failed', '代理连通性测试失败', { error: result.error });
+        notifyError(new Error(result.error ?? 'proxy test failed'), t('settings.proxyTestFailed'));
       }
     } catch (e) {
-      setProxyTestedOk('')
-      log.error('settings.proxy-test-failed', '代理连通性测试失败', e)
-      notifyError(e, t('settings.proxyTestFailed'))
+      setProxyTestedOk('');
+      log.error('settings.proxy-test-failed', '代理连通性测试失败', e);
+      notifyError(e, t('settings.proxyTestFailed'));
     } finally {
-      setProxyTesting(false)
+      setProxyTesting(false);
     }
-  }
+  };
 
   // --- 主题：切换失败回滚 ---
 
   const handleThemeChange = (next: Theme) => {
-    const prev = theme
-    setTheme(next)
-    applyTheme(next)
+    const prev = theme;
+    setTheme(next);
+    applyTheme(next);
     window.electronAPI.settings
       .set('theme', next)
       .then(() => log.info('settings.theme', '主题已切换', { theme: next }))
       .catch((e) => {
-        setTheme(prev)
-        applyTheme(prev)
-        log.error('settings.theme-save-failed', '主题保存失败', e, { theme: next })
-        notifyError(e, t('settings.saveFailed'))
-      })
-  }
+        setTheme(prev);
+        applyTheme(prev);
+        log.error('settings.theme-save-failed', '主题保存失败', e, { theme: next });
+        notifyError(e, t('settings.saveFailed'));
+      });
+  };
 
   // --- 匹配策略预设与高级参数 ---
 
   const handlePresetChange = (preset: ThresholdPreset) => {
-    const v = THRESHOLD_PRESETS[preset]
-    setSyncThreshold(v)
+    const v = THRESHOLD_PRESETS[preset];
+    setSyncThreshold(v);
     window.electronAPI.settings
       .set('syncThreshold', v)
       .then(() => log.info('settings.match-strategy', '匹配策略已切换', { preset, threshold: v }))
-      .catch((e) => notifyError(e, t('settings.saveFailed')))
-  }
+      .catch((e) => notifyError(e, t('settings.saveFailed')));
+  };
 
   const handleResetTuning = () => {
-    const { threshold, searchRetries, searchIntervalMs } = SYNC_TUNING_DEFAULTS
-    setSyncThreshold(threshold)
-    setSyncRetries(searchRetries)
-    setSyncInterval(searchIntervalMs)
+    const { threshold, searchRetries, searchIntervalMs } = SYNC_TUNING_DEFAULTS;
+    setSyncThreshold(threshold);
+    setSyncRetries(searchRetries);
+    setSyncInterval(searchIntervalMs);
     Promise.all([
       window.electronAPI.settings.set('syncThreshold', threshold),
       window.electronAPI.settings.set('syncRetries', searchRetries),
       window.electronAPI.settings.set('syncSearchInterval', searchIntervalMs),
     ])
       .then(() => {
-        log.info('settings.tuning-reset', '同步参数已恢复默认')
-        notify('success', t('settings.resetDone'))
+        log.info('settings.tuning-reset', '同步参数已恢复默认');
+        notify('success', t('settings.resetDone'));
       })
-      .catch((e) => notifyError(e, t('settings.saveFailed')))
-  }
+      .catch((e) => notifyError(e, t('settings.saveFailed')));
+  };
 
   // --- 滑块防抖回写（恢复完成前不触发） ---
 
   useEffect(() => {
-    if (!restoredRef.current) return
+    if (!restoredRef.current) return;
     const id = setTimeout(() => {
-      window.electronAPI.settings.set('syncRetries', syncRetries).catch(() => {})
-    }, 350)
-    return () => clearTimeout(id)
-  }, [syncRetries])
+      window.electronAPI.settings.set('syncRetries', syncRetries).catch(() => {});
+    }, 350);
+    return () => clearTimeout(id);
+  }, [syncRetries]);
 
   useEffect(() => {
-    if (!restoredRef.current) return
+    if (!restoredRef.current) return;
     const id = setTimeout(() => {
-      window.electronAPI.settings.set('syncSearchInterval', syncInterval).catch(() => {})
-    }, 350)
-    return () => clearTimeout(id)
-  }, [syncInterval])
+      window.electronAPI.settings.set('syncSearchInterval', syncInterval).catch(() => {});
+    }, 350);
+    return () => clearTimeout(id);
+  }, [syncInterval]);
 
   // --- 危险区：清空缓存（两步确认） ---
 
   const handleClearCache = () => {
     if (!cacheConfirm) {
-      setCacheConfirm(true)
-      clearTimeout(cacheConfirmTimer.current)
-      cacheConfirmTimer.current = setTimeout(() => setCacheConfirm(false), 4_000)
-      return
+      setCacheConfirm(true);
+      clearTimeout(cacheConfirmTimer.current);
+      cacheConfirmTimer.current = setTimeout(() => setCacheConfirm(false), 4_000);
+      return;
     }
-    clearTimeout(cacheConfirmTimer.current)
-    setCacheConfirm(false)
+    clearTimeout(cacheConfirmTimer.current);
+    setCacheConfirm(false);
     window.electronAPI.cache
       .clear()
       .then(({ playlists, songs }) => {
-        log.info('settings.cache-cleared', '歌曲缓存已清空', { playlists, songs })
-        notify('success', t('settings.clearCacheDone', { playlists: String(playlists), songs: String(songs) }))
+        log.info('settings.cache-cleared', '歌曲缓存已清空', { playlists, songs });
+        notify(
+          'success',
+          t('settings.clearCacheDone', { playlists: String(playlists), songs: String(songs) }),
+        );
       })
       .catch((e) => {
-        log.error('settings.cache-clear-failed', '清空缓存失败', e)
-        notifyError(e, t('settings.clearCache'))
-      })
-  }
+        log.error('settings.cache-clear-failed', '清空缓存失败', e);
+        notifyError(e, t('settings.clearCache'));
+      });
+  };
 
   // --- 关于：复制版本号 ---
 
   const handleCopyVersion = async () => {
     try {
-      await navigator.clipboard.writeText(version ? `SyncWave v${version}` : 'SyncWave')
-      notify('success', t('settings.versionCopied'))
+      await navigator.clipboard.writeText(version ? `SyncWave v${version}` : 'SyncWave');
+      notify('success', t('settings.versionCopied'));
     } catch (e) {
-      log.error('settings.copy-version-failed', '复制版本号失败', e)
-      notifyError(e, t('settings.saveFailed'))
+      log.error('settings.copy-version-failed', '复制版本号失败', e);
+      notifyError(e, t('settings.saveFailed'));
     }
-  }
+  };
 
   // --- 自动更新状态流转 ---
 
   useEffect(() => {
     const offStatus = window.electronAPI.updater.onStatus((status) => {
-      log.debug('settings.update-status', '更新状态变化', { state: status.state })
-      setUpdateStatus(status)
-    })
+      log.debug('settings.update-status', '更新状态变化', { state: status.state });
+      setUpdateStatus(status);
+    });
     // 菜单「检查更新」：触发手动检查
     const offCheck = window.electronAPI.updater.onCheckRequested(() => {
-      log.info('settings.update-check', '菜单触发检查更新')
-      setUpdateStatus({ state: 'checking' })
+      log.info('settings.update-check', '菜单触发检查更新');
+      setUpdateStatus({ state: 'checking' });
       window.electronAPI.updater
         .check()
-        .catch(() => setUpdateStatus({ state: 'error', message: t('settings.updateDevMode') }))
-    })
+        .catch(() => setUpdateStatus({ state: 'error', message: t('settings.updateDevMode') }));
+    });
     return () => {
-      offStatus()
-      offCheck()
-    }
-  }, [t])
+      offStatus();
+      offCheck();
+    };
+  }, [t]);
 
   // --- 从 SQLite 恢复设置；开机启动读取系统登录项真实状态 ---
 
@@ -282,65 +297,67 @@ export default function SettingsView() {
     window.electronAPI.settings
       .getAll()
       .then((all) => {
-        setAutoUpdateEnabled(typeof all.autoUpdateEnabled === 'boolean' ? all.autoUpdateEnabled : true)
-        if (typeof all.syncThreshold === 'number') setSyncThreshold(all.syncThreshold)
-        if (typeof all.syncRetries === 'number') setSyncRetries(all.syncRetries)
-        if (typeof all.syncSearchInterval === 'number') setSyncInterval(all.syncSearchInterval)
-        log.debug('settings.restored', '设置已恢复', { keys: Object.keys(all) })
+        setAutoUpdateEnabled(
+          typeof all.autoUpdateEnabled === 'boolean' ? all.autoUpdateEnabled : true,
+        );
+        if (typeof all.syncThreshold === 'number') setSyncThreshold(all.syncThreshold);
+        if (typeof all.syncRetries === 'number') setSyncRetries(all.syncRetries);
+        if (typeof all.syncSearchInterval === 'number') setSyncInterval(all.syncSearchInterval);
+        log.debug('settings.restored', '设置已恢复', { keys: Object.keys(all) });
       })
       .catch((e) => {
-        log.warn('settings.restore-failed', '设置恢复失败', e)
+        log.warn('settings.restore-failed', '设置恢复失败', e);
       })
       .finally(() => {
-        restoredRef.current = true
-      })
+        restoredRef.current = true;
+      });
     window.electronAPI
       .getAutoLaunch()
       .then(setAutoLaunch)
       .catch((e) => {
-        log.warn('settings.auto-launch-read-failed', '读取开机启动状态失败', e)
-      })
+        log.warn('settings.auto-launch-read-failed', '读取开机启动状态失败', e);
+      });
     window.electronAPI.proxy
       .get()
       .then((url) => {
-        setProxyUrl(url)
-        setProxyDraft(url)
+        setProxyUrl(url);
+        setProxyDraft(url);
         // 已生效的代理视为已验证：恢复后可立即重新应用；改动输入后需重新测试
-        setProxyTestedOk(url)
+        setProxyTestedOk(url);
       })
       .catch((e) => {
-        log.warn('settings.proxy-read-failed', '读取代理设置失败', e)
-      })
+        log.warn('settings.proxy-read-failed', '读取代理设置失败', e);
+      });
     window.electronAPI
       .getVersion()
       .then(setVersion)
       .catch((e) => {
-        log.debug('settings.version', '查询应用版本失败', e)
-      })
-    return () => clearTimeout(cacheConfirmTimer.current)
-  }, [])
+        log.debug('settings.version', '查询应用版本失败', e);
+      });
+    return () => clearTimeout(cacheConfirmTimer.current);
+  }, []);
 
   // --- 组装分组行 ---
 
   const updateStatusText = (() => {
-    if (!updateStatus) return null
+    if (!updateStatus) return null;
     switch (updateStatus.state) {
       case 'checking':
-        return t('settings.updateChecking')
+        return t('settings.updateChecking');
       case 'not-available':
-        return t('settings.updateLatest')
+        return t('settings.updateLatest');
       case 'available':
-        return t('settings.updateAvailable', { version: updateStatus.version })
+        return t('settings.updateAvailable', { version: updateStatus.version });
       case 'downloading':
-        return t('settings.updateDownloading', { percent: String(updateStatus.percent) })
+        return t('settings.updateDownloading', { percent: String(updateStatus.percent) });
       case 'downloaded':
-        return t('settings.updateDownloadedManual')
+        return t('settings.updateDownloadedManual');
       case 'error':
-        return t('settings.updateFailed')
+        return t('settings.updateFailed');
     }
-  })()
+  })();
 
-  const activePreset = nearestPreset(syncThreshold)
+  const activePreset = nearestPreset(syncThreshold);
 
   const rows: RowDef[] = [
     {
@@ -361,7 +378,11 @@ export default function SettingsView() {
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              {th === 'light' ? t('settings.light') : th === 'dark' ? t('settings.dark') : t('settings.system')}
+              {th === 'light'
+                ? t('settings.light')
+                : th === 'dark'
+                  ? t('settings.dark')
+                  : t('settings.system')}
             </button>
           ))}
         </div>
@@ -379,8 +400,8 @@ export default function SettingsView() {
               key={l}
               aria-pressed={locale === l}
               onClick={() => {
-                log.info('settings.language', '切换语言', { locale: l })
-                setLocale(l)
+                log.info('settings.language', '切换语言', { locale: l });
+                setLocale(l);
               }}
               className={`rounded-md px-3 py-1 font-label-sm text-label-sm transition-colors ${
                 locale === l
@@ -404,15 +425,15 @@ export default function SettingsView() {
           checked={autoLaunch}
           ariaLabel={t('settings.autoLaunch')}
           onChange={(next) => {
-            setAutoLaunch(next)
+            setAutoLaunch(next);
             window.electronAPI
               .setAutoLaunch(next)
               .then(() => log.info('settings.auto-launch', '开机启动设置已应用', { enabled: next }))
               .catch((e) => {
-                setAutoLaunch(!next)
-                log.error('settings.auto-launch', '开机启动设置失败', e, { enabled: next })
-                notifyError(e, t('settings.saveFailed'))
-              })
+                setAutoLaunch(!next);
+                log.error('settings.auto-launch', '开机启动设置失败', e, { enabled: next });
+                notifyError(e, t('settings.saveFailed'));
+              });
           }}
         />
       ),
@@ -428,27 +449,27 @@ export default function SettingsView() {
             checked={autoUpdateEnabled}
             ariaLabel={t('settings.update')}
             onChange={(next) => {
-              setAutoUpdateEnabled(next)
+              setAutoUpdateEnabled(next);
               window.electronAPI.settings
                 .set('autoUpdateEnabled', next)
-                .then(() => log.info('settings.auto-update', '自动更新开关已保存', { enabled: next }))
+                .then(() =>
+                  log.info('settings.auto-update', '自动更新开关已保存', { enabled: next }),
+                )
                 .catch((e) => {
-                  setAutoUpdateEnabled(!next)
-                  log.error('settings.auto-update', '自动更新设置保存失败', e, { enabled: next })
-                  notifyError(e, t('settings.saveFailed'))
-                })
+                  setAutoUpdateEnabled(!next);
+                  log.error('settings.auto-update', '自动更新设置保存失败', e, { enabled: next });
+                  notifyError(e, t('settings.saveFailed'));
+                });
             }}
           />
           {updateStatus?.state === 'downloaded' ? (
             <button
               onClick={() => {
-                log.info('settings.update-install', '重新打开安装包')
-                window.electronAPI.updater
-                  .openInstaller()
-                  .catch((e) => {
-                    log.error('settings.update-install-failed', '打开更新失败', e)
-                    setUpdateStatus({ state: 'error', message: t('settings.updateFailed') })
-                  })
+                log.info('settings.update-install', '重新打开安装包');
+                window.electronAPI.updater.openInstaller().catch((e) => {
+                  log.error('settings.update-install-failed', '打开更新失败', e);
+                  setUpdateStatus({ state: 'error', message: t('settings.updateFailed') });
+                });
               }}
               className="rounded-lg bg-primary px-3 py-1.5 font-label-md text-label-md font-medium text-on-primary transition-colors hover:brightness-110"
             >
@@ -457,11 +478,13 @@ export default function SettingsView() {
           ) : (
             <button
               onClick={() => {
-                log.info('settings.update-check', '手动检查更新')
-                setUpdateStatus({ state: 'checking' })
+                log.info('settings.update-check', '手动检查更新');
+                setUpdateStatus({ state: 'checking' });
                 window.electronAPI.updater
                   .check()
-                  .catch(() => setUpdateStatus({ state: 'error', message: t('settings.updateDevMode') }))
+                  .catch(() =>
+                    setUpdateStatus({ state: 'error', message: t('settings.updateDevMode') }),
+                  );
               }}
               className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md text-on-surface transition-colors hover:bg-surface-container-high"
             >
@@ -485,7 +508,7 @@ export default function SettingsView() {
             value={proxyDraft}
             onChange={(e) => setProxyDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleProxyApply()
+              if (e.key === 'Enter') void handleProxyApply();
             }}
             placeholder={t('settings.proxyPlaceholder')}
             aria-label={t('settings.proxy')}
@@ -502,13 +525,13 @@ export default function SettingsView() {
           <span
             className="flex items-center"
             onMouseEnter={(e) => {
-              if (proxyTestPassed) return
-              const rect = e.currentTarget.getBoundingClientRect()
+              if (proxyTestPassed) return;
+              const rect = e.currentTarget.getBoundingClientRect();
               setProxyApplyTip({
                 x: rect.left + rect.width / 2,
                 y: rect.bottom,
                 text: t('settings.proxyTestFirst'),
-              })
+              });
             }}
             onMouseLeave={() => setProxyApplyTip(null)}
           >
@@ -620,7 +643,9 @@ export default function SettingsView() {
       desc: t('settings.clearCacheDesc'),
       control: cacheConfirm ? (
         <div className="flex items-center gap-2">
-          <span className="font-label-sm text-label-sm text-error">{t('settings.clearCacheConfirm')}</span>
+          <span className="font-label-sm text-label-sm text-error">
+            {t('settings.clearCacheConfirm')}
+          </span>
           <button
             onClick={handleClearCache}
             className="rounded-lg bg-error px-3 py-1.5 font-label-md text-label-md font-medium text-on-error transition-colors hover:brightness-110"
@@ -629,8 +654,8 @@ export default function SettingsView() {
           </button>
           <button
             onClick={() => {
-              clearTimeout(cacheConfirmTimer.current)
-              setCacheConfirm(false)
+              clearTimeout(cacheConfirmTimer.current);
+              setCacheConfirm(false);
             }}
             className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md text-on-surface transition-colors hover:bg-surface-container-high"
           >
@@ -667,24 +692,24 @@ export default function SettingsView() {
         </div>
       ),
     },
-  ]
+  ];
 
-  const query = search.trim().toLowerCase()
+  const query = search.trim().toLowerCase();
   const matchesSearch = (row: RowDef): boolean => {
-    if (!query) return true
-    return row.title.toLowerCase().includes(query) || row.desc.toLowerCase().includes(query)
-  }
+    if (!query) return true;
+    return row.title.toLowerCase().includes(query) || row.desc.toLowerCase().includes(query);
+  };
   const visibleRows = rows.filter((row) => {
-    if (!matchesSearch(row)) return false
+    if (!matchesSearch(row)) return false;
     // 高级区默认折叠；搜索命中时临时展开
-    if (row.section === 'advanced') return advancedOpen || query !== ''
-    return true
-  })
+    if (row.section === 'advanced') return advancedOpen || query !== '';
+    return true;
+  });
 
   const renderSection = (sectionId: SectionId): ReactNode => {
-    const sectionRows = visibleRows.filter((r) => r.section === sectionId)
-    if (sectionRows.length === 0) return null
-    const label = t(SECTION_ORDER.find((s) => s.id === sectionId)!.labelKey)
+    const sectionRows = visibleRows.filter((r) => r.section === sectionId);
+    if (sectionRows.length === 0) return null;
+    const label = t(SECTION_ORDER.find((s) => s.id === sectionId)!.labelKey);
     return (
       <section key={sectionId} className="mt-6 first:mt-2">
         <div className="mb-3 flex items-center justify-between">
@@ -721,8 +746,8 @@ export default function SettingsView() {
         </div>
         <div className="flex flex-col gap-3">{sectionRows.map((row, i) => renderRow(row, i))}</div>
       </section>
-    )
-  }
+    );
+  };
 
   const renderRow = (row: RowDef, index: number): ReactNode => (
     <SettingRow
@@ -734,14 +759,16 @@ export default function SettingsView() {
     >
       {row.control}
     </SettingRow>
-  )
+  );
 
-  const totalVisible = visibleRows.length
+  const totalVisible = visibleRows.length;
 
   return (
     <div>
       <div className="flex items-center justify-between">
-        <h1 className="mt-1 font-headline-lg text-headline-lg font-semibold">{t('settings.title')}</h1>
+        <h1 className="mt-1 font-headline-lg text-headline-lg font-semibold">
+          {t('settings.title')}
+        </h1>
       </div>
 
       {/* 设置搜索：按标题/描述/分区过滤 */}
@@ -773,7 +800,9 @@ export default function SettingsView() {
         <div className="pb-4">{SECTION_ORDER.map((s) => renderSection(s.id))}</div>
       )}
 
-      {proxyApplyTip && <Tooltip x={proxyApplyTip.x} y={proxyApplyTip.y} text={proxyApplyTip.text} />}
+      {proxyApplyTip && (
+        <Tooltip x={proxyApplyTip.x} y={proxyApplyTip.y} text={proxyApplyTip.text} />
+      )}
     </div>
-  )
+  );
 }

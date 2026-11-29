@@ -7,12 +7,12 @@
  * 并提供「展示给用户」的统一出口 userFacingErrorMessage：
  * 技术性报错（状态码、网络错误、堆栈等）一律回退为通用文案。
  */
-import { isUserReadableMessage, normalizeIpcError } from '@core/ipcError'
+import { isUserReadableMessage, normalizeIpcError } from '@core/ipcError';
 
 /** 剥离 Electron invoke 包装还原真实消息（空消息回退原始字符串，保持旧语义） */
 export function ipcErrorMessage(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e)
-  return normalizeIpcError(raw) || raw
+  const raw = e instanceof Error ? e.message : String(e);
+  return normalizeIpcError(raw) || raw;
 }
 
 /**
@@ -21,7 +21,7 @@ export function ipcErrorMessage(e: unknown): string {
  * 否则回退为调用方提供的通用文案——所有展示路径（toast、任务失败原因、同步历史）共用。
  */
 export function userFacingErrorMessage(e: unknown, fallback: string): string {
-  const msg = normalizeIpcError(e)
-  if (msg && isUserReadableMessage(msg)) return msg
-  return fallback
+  const msg = normalizeIpcError(e);
+  if (msg && isUserReadableMessage(msg)) return msg;
+  return fallback;
 }

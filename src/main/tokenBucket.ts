@@ -4,9 +4,9 @@
  */
 export interface TokenBucket {
   /** 尝试取一个令牌；桶空返回 false（被限流） */
-  tryTake(): boolean
+  tryTake(): boolean;
   /** 当前可用令牌数（调试/测试用） */
-  available(): number
+  available(): number;
 }
 
 export function createTokenBucket(
@@ -14,29 +14,29 @@ export function createTokenBucket(
   refillIntervalMs: number,
   now: () => number = Date.now,
 ): TokenBucket {
-  let tokens = capacity
-  let lastRefill = now()
+  let tokens = capacity;
+  let lastRefill = now();
 
   function refill(): void {
-    const t = now()
-    const elapsed = t - lastRefill
-    if (elapsed < refillIntervalMs) return
+    const t = now();
+    const elapsed = t - lastRefill;
+    if (elapsed < refillIntervalMs) return;
     // 按流逝的完整周期补充，余数零头累积到下一轮
-    const gained = Math.floor(elapsed / refillIntervalMs)
-    tokens = Math.min(capacity, tokens + gained)
-    lastRefill = t - (elapsed % refillIntervalMs)
+    const gained = Math.floor(elapsed / refillIntervalMs);
+    tokens = Math.min(capacity, tokens + gained);
+    lastRefill = t - (elapsed % refillIntervalMs);
   }
 
   return {
     tryTake(): boolean {
-      refill()
-      if (tokens < 1) return false
-      tokens -= 1
-      return true
+      refill();
+      if (tokens < 1) return false;
+      tokens -= 1;
+      return true;
     },
     available(): number {
-      refill()
-      return tokens
+      refill();
+      return tokens;
     },
-  }
+  };
 }

@@ -1,11 +1,11 @@
-import { createRendererLogger } from '../logging/rendererLogger'
-import { useI18n } from '../i18n'
-import type { TranslationKey } from '../i18n/translations'
-import { selectRunningTasksCount, useAppStore, type View } from '../stores/appStore'
+import { createRendererLogger } from '../logging/rendererLogger';
+import { useI18n } from '../i18n';
+import type { TranslationKey } from '../i18n/translations';
+import { selectRunningTasksCount, useAppStore, type View } from '../stores/appStore';
 
-const log = createRendererLogger('renderer.nav')
+const log = createRendererLogger('renderer.nav');
 
-export type { View } from '../stores/appStore'
+export type { View } from '../stores/appStore';
 
 const NAV_ITEMS: Array<{ id: View; labelKey: TranslationKey; icon: string }> = [
   { id: 'create', labelKey: 'nav.create', icon: 'edit_note' },
@@ -13,16 +13,17 @@ const NAV_ITEMS: Array<{ id: View; labelKey: TranslationKey; icon: string }> = [
   { id: 'sync', labelKey: 'nav.sync', icon: 'sync_alt' },
   { id: 'accounts', labelKey: 'nav.accounts', icon: 'switch_account' },
   { id: 'settings', labelKey: 'nav.settings', icon: 'settings' },
-]
+];
 
 export default function Sidebar() {
-  const { t } = useI18n()
-  const view = useAppStore((s) => s.view)
-  const navigate = useAppStore((s) => s.navigate)
-  const accounts = useAppStore((s) => s.accounts)
-  const runningTasks = useAppStore(selectRunningTasksCount)
-  const loggedInCount = Object.values(accounts).filter((a) => a !== null).length
-  const isMac = window.electronAPI.platform === 'darwin'
+  const { t } = useI18n();
+  const view = useAppStore((s) => s.view);
+  const navigate = useAppStore((s) => s.navigate);
+  const accounts = useAppStore((s) => s.accounts);
+  const runningTasks = useAppStore(selectRunningTasksCount);
+  // `!= null`：仅统计已连接（undefined=未查询、null=未连接均不计入）
+  const loggedInCount = Object.values(accounts).filter((a) => a != null).length;
+  const isMac = window.electronAPI.platform === 'darwin';
 
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-outline-variant bg-surface-container-lowest px-3 py-4">
@@ -38,13 +39,13 @@ export default function Sidebar() {
 
       <nav className="mt-6 flex flex-col gap-1">
         {NAV_ITEMS.map((item) => {
-          const active = view === item.id
+          const active = view === item.id;
           return (
             <button
               key={item.id}
               onClick={() => {
-                log.info('nav.click', '侧边栏切换视图', { view: item.id })
-                navigate(item.id)
+                log.info('nav.click', '侧边栏切换视图', { view: item.id });
+                navigate(item.id);
               }}
               className={`flex items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors ${
                 active
@@ -62,7 +63,7 @@ export default function Sidebar() {
                 </span>
               )}
             </button>
-          )
+          );
         })}
       </nav>
 
@@ -80,5 +81,5 @@ export default function Sidebar() {
         </div>
       </div>
     </aside>
-  )
+  );
 }

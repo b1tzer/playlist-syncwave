@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react';
 
 interface LoadMoreSentinelProps {
   /** 哨兵进入可视区域时触发（滚动分页加载更多） */
-  onVisible: () => void
-  enabled?: boolean
+  onVisible: () => void;
+  enabled?: boolean;
   /** 提前触发距离：哨兵进入「可视区域外扩 margin」即触发，滚动接近底部就预取下一页 */
-  rootMargin?: string
+  rootMargin?: string;
 }
 
 /**
@@ -17,23 +17,23 @@ export default function LoadMoreSentinel({
   enabled = true,
   rootMargin = '200px 0px 0px 0px',
 }: LoadMoreSentinelProps) {
-  const ref = useRef<HTMLDivElement>(null)
+  const ref = useRef<HTMLDivElement>(null);
   // 始终引用最新回调，避免 onVisible 变化时重建 observer
-  const callbackRef = useRef(onVisible)
-  callbackRef.current = onVisible
+  const callbackRef = useRef(onVisible);
+  callbackRef.current = onVisible;
 
   useEffect(() => {
-    const el = ref.current
-    if (!el || !enabled) return
+    const el = ref.current;
+    if (!el || !enabled) return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) callbackRef.current()
+        if (entries.some((e) => e.isIntersecting)) callbackRef.current();
       },
       { rootMargin },
-    )
-    io.observe(el)
-    return () => io.disconnect()
-  }, [enabled, rootMargin])
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [enabled, rootMargin]);
 
-  return <div ref={ref} aria-hidden="true" className="h-px" />
+  return <div ref={ref} aria-hidden="true" className="h-px" />;
 }

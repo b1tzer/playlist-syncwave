@@ -1,5 +1,5 @@
-import { initialAppState, useAppStore } from '../../../src/renderer/src/stores/appStore'
-import { useToastStore } from '../../../src/renderer/src/stores/toastStore'
+import { initialAppState, useAppStore } from '../../../src/renderer/src/stores/appStore';
+import { useToastStore } from '../../../src/renderer/src/stores/toastStore';
 
 /**
  * 重置渲染层 store 到初始状态。
@@ -8,6 +8,6 @@ import { useToastStore } from '../../../src/renderer/src/stores/toastStore'
  * 新增 store 在此追加重置。
  */
 export function resetStores(): void {
-  useToastStore.setState({ toasts: [], seq: 0, taskCardIds: new Map() })
-  useAppStore.setState(initialAppState)
+  useToastStore.setState({ toasts: [], seq: 0, taskCardIds: new Map() });
+  useAppStore.setState(initialAppState);
 }

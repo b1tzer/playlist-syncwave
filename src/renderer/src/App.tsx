@@ -1,42 +1,42 @@
-import { useEffect } from 'react'
-import Sidebar from './components/Sidebar'
-import TextCreator from './components/TextCreator'
-import PlaylistSection from './components/PlaylistSection'
-import LoginSection from './components/LoginSection'
-import SyncHistory from './components/SyncHistory'
-import SettingsView from './components/SettingsView'
-import ConfirmSyncDialog from './components/ConfirmSyncDialog'
-import { ToastHost } from './components/toast'
-import TaskCenter from './components/TaskCenter'
-import { createRendererLogger } from './logging/rendererLogger'
-import { useI18n } from './i18n'
-import { useAppStore } from './stores/appStore'
+import { useEffect } from 'react';
+import Sidebar from './components/Sidebar';
+import TextCreator from './components/TextCreator';
+import PlaylistSection from './components/PlaylistSection';
+import LoginSection from './components/LoginSection';
+import SyncHistory from './components/SyncHistory';
+import SettingsView from './components/SettingsView';
+import ConfirmSyncDialog from './components/ConfirmSyncDialog';
+import { ToastHost } from './components/toast';
+import TaskCenter from './components/TaskCenter';
+import { KeepAlive } from './components/KeepAlive';
+import { createRendererLogger } from './logging/rendererLogger';
+import { useI18n } from './i18n';
+import { useAppStore } from './stores/appStore';
 
-const log = createRendererLogger('renderer.app')
+const log = createRendererLogger('renderer.app');
 
 /**
  * App 布局薄壳：共享状态（平台/账号/任务表/搜索/待确认会话）在 appStore，
  * 各视图组件自行订阅；本组件只负责初始化、全局搜索与视图容器渲染。
  */
 export default function App() {
-  const { t } = useI18n()
-  const view = useAppStore((s) => s.view)
-  const visitedViews = useAppStore((s) => s.visitedViews)
-  const search = useAppStore((s) => s.search)
-  const navigate = useAppStore((s) => s.navigate)
-  const setSearch = useAppStore((s) => s.setSearch)
-  const pendingConfirm = useAppStore((s) => s.pendingConfirm)
-  const confirmDismissed = useAppStore((s) => s.confirmDismissed)
+  const { t } = useI18n();
+  const view = useAppStore((s) => s.view);
+  const search = useAppStore((s) => s.search);
+  const navigate = useAppStore((s) => s.navigate);
+  const setSearch = useAppStore((s) => s.setSearch);
+  const pendingConfirm = useAppStore((s) => s.pendingConfirm);
+  const confirmDismissed = useAppStore((s) => s.confirmDismissed);
 
   // 初始化：广播订阅 + 首次数据装载（appStore.init 幂等，StrictMode 双挂载安全）
   useEffect(() => {
-    useAppStore.getState().init()
-  }, [])
+    useAppStore.getState().init();
+  }, []);
 
   const handleSearch = (value: string) => {
-    setSearch(value)
-    if (value.trim() && view !== 'playlists') navigate('playlists')
-  }
+    setSearch(value);
+    if (value.trim() && view !== 'playlists') navigate('playlists');
+  };
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -64,8 +64,8 @@ export default function App() {
             {search && (
               <button
                 onClick={() => {
-                  log.info('search.clear', '清空搜索')
-                  handleSearch('')
+                  log.info('search.clear', '清空搜索');
+                  handleSearch('');
                 }}
                 className="text-outline transition-colors hover:text-on-surface"
               >
@@ -76,41 +76,27 @@ export default function App() {
         </header>
 
         <main className="flex-1 overflow-y-auto">
-          {visitedViews.has('create') && (
-            <div className="px-6 py-6" style={{ display: view === 'create' ? undefined : 'none' }}>
-              <TextCreator />
-            </div>
-          )}
-          {visitedViews.has('playlists') && (
-            <div
-              className="px-6 py-6"
-              style={{
-                display: view === 'playlists' ? 'flex' : 'none',
-                height: view === 'playlists' ? '100%' : undefined,
-                flexDirection: 'column',
-              }}
-            >
-              <PlaylistSection visible={view === 'playlists'} />
-            </div>
-          )}
-          {visitedViews.has('sync') && (
-            <div className="px-6 py-6" style={{ display: view === 'sync' ? undefined : 'none' }}>
-              <SyncHistory />
-            </div>
-          )}
-          {visitedViews.has('accounts') && (
-            <div className="px-6 py-6" style={{ display: view === 'accounts' ? undefined : 'none' }}>
-              <LoginSection />
-            </div>
-          )}
-          {visitedViews.has('settings') && (
-            <div
-              className="px-6 py-6"
-              style={{ display: view === 'settings' ? undefined : 'none' }}
-            >
-              <SettingsView />
-            </div>
-          )}
+          {/* KeepAlive：已访问视图保持挂载，隐藏时 display:none；可见性经 context 下发子树 */}
+          <KeepAlive active={view === 'create'} className="px-6 py-6">
+            <TextCreator />
+          </KeepAlive>
+          <KeepAlive
+            active={view === 'playlists'}
+            display="flex"
+            className="px-6 py-6"
+            style={{ height: '100%', flexDirection: 'column' }}
+          >
+            <PlaylistSection />
+          </KeepAlive>
+          <KeepAlive active={view === 'sync'} className="px-6 py-6">
+            <SyncHistory />
+          </KeepAlive>
+          <KeepAlive active={view === 'accounts'} className="px-6 py-6">
+            <LoginSection />
+          </KeepAlive>
+          <KeepAlive active={view === 'settings'} className="px-6 py-6">
+            <SettingsView />
+          </KeepAlive>
         </main>
       </div>
 
@@ -123,5 +109,5 @@ export default function App() {
           通知栈经 toastStore 订阅，与挂载顺序无关 */}
       <TaskCenter />
     </div>
-  )
+  );
 }

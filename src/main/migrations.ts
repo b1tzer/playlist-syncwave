@@ -1,29 +1,29 @@
-import type { SqliteDb } from './sqlite'
+import type { SqliteDb } from './sqlite';
 
 interface Migration {
-  version: number
-  name: string
-  up: (db: SqliteDb) => void
+  version: number;
+  name: string;
+  up: (db: SqliteDb) => void;
 }
 
 /** 检查列是否存在（pragma table_info，避免依赖异常控制流） */
 function columnExists(db: SqliteDb, table: string, column: string): boolean {
-  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
-  return rows.some((r) => r.name === column)
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return rows.some((r) => r.name === column);
 }
 
 /** 检查表是否存在（全新库尚无业务表时用于跳过补丁） */
 function tableExists(db: SqliteDb, table: string): boolean {
   const row = db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`)
-    .get(table) as { name: string } | undefined
-  return row !== undefined
+    .get(table) as { name: string } | undefined;
+  return row !== undefined;
 }
 
 /** 列缺失时 ALTER TABLE 补齐（SQLite 不支持 ADD COLUMN IF NOT EXISTS） */
 function addColumnIfMissing(db: SqliteDb, table: string, column: string, ddl: string): void {
-  if (columnExists(db, table, column)) return
-  db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`)
+  if (columnExists(db, table, column)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
 }
 
 /**
@@ -48,26 +48,31 @@ const MIGRATIONS: Migration[] = [
       // sync_tasks 存在（内测旧库）时补齐历史演进列并回填精确创建时间戳；
       // 全新库此时尚无该表，跳过补丁，随后由 Store 的最新 DDL 直接建表。
       if (tableExists(db, 'sync_tasks')) {
-        addColumnIfMissing(db, 'sync_tasks', 'detail', "detail TEXT NOT NULL DEFAULT '[]'")
-        addColumnIfMissing(db, 'sync_tasks', 'created_at_ms', 'created_at_ms INTEGER NOT NULL DEFAULT 0')
-        addColumnIfMissing(db, 'sync_tasks', 'raw_input', "raw_input TEXT NOT NULL DEFAULT '[]'")
-        addColumnIfMissing(db, 'sync_tasks', 'playlist_id', "playlist_id TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, 'sync_tasks', 'detail', "detail TEXT NOT NULL DEFAULT '[]'");
+        addColumnIfMissing(
+          db,
+          'sync_tasks',
+          'created_at_ms',
+          'created_at_ms INTEGER NOT NULL DEFAULT 0',
+        );
+        addColumnIfMissing(db, 'sync_tasks', 'raw_input', "raw_input TEXT NOT NULL DEFAULT '[]'");
+        addColumnIfMissing(db, 'sync_tasks', 'playlist_id', "playlist_id TEXT NOT NULL DEFAULT ''");
         // 任务 id 形如 task-<Date.now()>（历史主进程兜底为 sync-<Date.now()>-<rand>），
         // 从中恢复精确创建时间戳；展示层按当前时区实时格式化，历史任务即可显示带年月日的完整时间。
         // id 无法解析的行保持 0，展示回退存储的 created_at 字符串。
         const rows = db
           .prepare('SELECT id FROM sync_tasks WHERE created_at_ms = 0')
-          .all() as Array<{ id: string }>
-        const update = db.prepare('UPDATE sync_tasks SET created_at_ms = ? WHERE id = ?')
+          .all() as Array<{ id: string }>;
+        const update = db.prepare('UPDATE sync_tasks SET created_at_ms = ? WHERE id = ?');
         for (const row of rows) {
-          const match = row.id.match(/^(?:task|sync)-(\d{13})/)
-          if (!match) continue
-          update.run(Number(match[1]), row.id)
+          const match = row.id.match(/^(?:task|sync)-(\d{13})/);
+          if (!match) continue;
+          update.run(Number(match[1]), row.id);
         }
       }
       // playlist_cache 缓存表可整体丢弃（song_count NULL 等演进），由 Store 按最新 DDL 重建；
       // 内测库缓存被清一次（下次访问重新拉取），无数据安全风险
-      db.exec('DROP TABLE IF EXISTS playlist_cache')
+      db.exec('DROP TABLE IF EXISTS playlist_cache');
     },
   },
   {
@@ -75,25 +80,25 @@ const MIGRATIONS: Migration[] = [
     name: '本地歌单保留平台唯一标识（来源歌单定位 + 歌曲次级 id）',
     up: (db) => {
       if (tableExists(db, 'local_playlists')) {
-        addColumnIfMissing(db, 'local_playlists', 'source_platform', 'source_platform TEXT')
-        addColumnIfMissing(db, 'local_playlists', 'source_playlist_id', 'source_playlist_id TEXT')
-        addColumnIfMissing(db, 'local_playlists', 'source_web_url', 'source_web_url TEXT')
-        addColumnIfMissing(db, 'local_playlists', 'source_app_url', 'source_app_url TEXT')
-        addColumnIfMissing(db, 'local_playlists', 'source_owner_id', 'source_owner_id TEXT')
-        addColumnIfMissing(db, 'local_playlists', 'extra_ids', 'extra_ids TEXT')
+        addColumnIfMissing(db, 'local_playlists', 'source_platform', 'source_platform TEXT');
+        addColumnIfMissing(db, 'local_playlists', 'source_playlist_id', 'source_playlist_id TEXT');
+        addColumnIfMissing(db, 'local_playlists', 'source_web_url', 'source_web_url TEXT');
+        addColumnIfMissing(db, 'local_playlists', 'source_app_url', 'source_app_url TEXT');
+        addColumnIfMissing(db, 'local_playlists', 'source_owner_id', 'source_owner_id TEXT');
+        addColumnIfMissing(db, 'local_playlists', 'extra_ids', 'extra_ids TEXT');
         db.exec(
           `CREATE INDEX IF NOT EXISTS idx_local_playlists_source
              ON local_playlists (source_platform, source_playlist_id)`,
-        )
+        );
       }
       if (tableExists(db, 'local_playlist_songs')) {
-        addColumnIfMissing(db, 'local_playlist_songs', 'source_platform', 'source_platform TEXT')
-        addColumnIfMissing(db, 'local_playlist_songs', 'source_song_id', 'source_song_id TEXT')
-        addColumnIfMissing(db, 'local_playlist_songs', 'identifiers', 'identifiers TEXT')
+        addColumnIfMissing(db, 'local_playlist_songs', 'source_platform', 'source_platform TEXT');
+        addColumnIfMissing(db, 'local_playlist_songs', 'source_song_id', 'source_song_id TEXT');
+        addColumnIfMissing(db, 'local_playlist_songs', 'identifiers', 'identifiers TEXT');
         db.exec(
           `CREATE INDEX IF NOT EXISTS idx_local_playlist_songs_source
              ON local_playlist_songs (playlist_id, source_platform, source_song_id)`,
-        )
+        );
       }
     },
   },
@@ -102,11 +107,11 @@ const MIGRATIONS: Migration[] = [
     name: '本地歌单封面：歌单与歌曲封面 URL（只存 https）',
     up: (db) => {
       if (tableExists(db, 'local_playlists')) {
-        addColumnIfMissing(db, 'local_playlists', 'cover_url', 'cover_url TEXT')
-        addColumnIfMissing(db, 'local_playlists', 'cover_source', 'cover_source TEXT')
+        addColumnIfMissing(db, 'local_playlists', 'cover_url', 'cover_url TEXT');
+        addColumnIfMissing(db, 'local_playlists', 'cover_source', 'cover_source TEXT');
       }
       if (tableExists(db, 'local_playlist_songs')) {
-        addColumnIfMissing(db, 'local_playlist_songs', 'cover_url', 'cover_url TEXT')
+        addColumnIfMissing(db, 'local_playlist_songs', 'cover_url', 'cover_url TEXT');
       }
     },
   },
@@ -114,7 +119,7 @@ const MIGRATIONS: Migration[] = [
     version: 9,
     name: '本地歌单多来源：来源关系表 + 存量单来源回填',
     up: (db) => {
-      if (!tableExists(db, 'local_playlists')) return
+      if (!tableExists(db, 'local_playlists')) return;
       db.exec(`
 CREATE TABLE IF NOT EXISTS local_playlist_sources (
   playlist_id TEXT NOT NULL REFERENCES local_playlists(id) ON DELETE CASCADE,
@@ -128,15 +133,15 @@ CREATE TABLE IF NOT EXISTS local_playlist_sources (
   last_synced_at TEXT,
   PRIMARY KEY (playlist_id, platform, source_playlist_id)
 )
-`)
+`);
       db.exec(
         `CREATE INDEX IF NOT EXISTS idx_local_playlist_sources_local
            ON local_playlist_sources (playlist_id, platform, source_playlist_id)`,
-      )
+      );
       db.exec(
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_local_playlist_sources_unique_source
            ON local_playlist_sources (platform, source_playlist_id)`,
-      )
+      );
       db.exec(
         `INSERT OR IGNORE INTO local_playlist_sources
           (playlist_id, platform, source_playlist_id, web_url, app_url,
@@ -145,14 +150,14 @@ CREATE TABLE IF NOT EXISTS local_playlist_sources (
                 source_app_url, source_owner_id, extra_ids, cover_url, updated_at
          FROM local_playlists
          WHERE source_platform IS NOT NULL AND source_playlist_id IS NOT NULL`,
-      )
+      );
     },
   },
   {
     version: 10,
     name: '来源关系改为本地一对多：平台歌单唯一归属一个本地歌单',
     up: (db) => {
-      if (!tableExists(db, 'local_playlist_sources')) return
+      if (!tableExists(db, 'local_playlist_sources')) return;
       // 早期内测库可能把同一平台歌单登记到多个本地歌单，保留最早一条后加唯一约束
       db.exec(
         `DELETE FROM local_playlist_sources
@@ -160,11 +165,11 @@ CREATE TABLE IF NOT EXISTS local_playlist_sources (
            SELECT MIN(rowid) FROM local_playlist_sources
            GROUP BY platform, source_playlist_id
          )`,
-      )
+      );
       db.exec(
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_local_playlist_sources_unique_source
            ON local_playlist_sources (platform, source_playlist_id)`,
-      )
+      );
     },
   },
   {
@@ -172,7 +177,12 @@ CREATE TABLE IF NOT EXISTS local_playlist_sources (
     name: '同步任务记录来源本地歌单 id（本地歌单 → 平台同步建单后登记反向关联）',
     up: (db) => {
       if (tableExists(db, 'sync_tasks')) {
-        addColumnIfMissing(db, 'sync_tasks', 'source_local_playlist_id', 'source_local_playlist_id TEXT')
+        addColumnIfMissing(
+          db,
+          'sync_tasks',
+          'source_local_playlist_id',
+          'source_local_playlist_id TEXT',
+        );
       }
     },
   },
@@ -193,7 +203,7 @@ CREATE TABLE IF NOT EXISTS encyclopedia_entity_mappings (
 );
 CREATE INDEX IF NOT EXISTS idx_encyclopedia_mappings_lookup
   ON encyclopedia_entity_mappings (platform, kind, name);
-`)
+`);
     },
   },
   {
@@ -201,11 +211,11 @@ CREATE INDEX IF NOT EXISTS idx_encyclopedia_mappings_lookup
     name: '歌单歌曲缓存补次级标识列（百科歌词/发行时间定位需 songMid/albumMid）',
     up: (db) => {
       if (tableExists(db, 'playlist_song_cache')) {
-        addColumnIfMissing(db, 'playlist_song_cache', 'identifiers', 'identifiers TEXT')
+        addColumnIfMissing(db, 'playlist_song_cache', 'identifiers', 'identifiers TEXT');
       }
     },
   },
-]
+];
 
 /** 应用所有未执行的迁移（按版本序，每个迁移独立事务并记录版本） */
 export function runMigrations(db: SqliteDb): void {
@@ -215,27 +225,27 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
   name TEXT NOT NULL,
   applied_at TEXT NOT NULL
 )
-`)
+`);
   const appliedRow = db
     .prepare('SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations')
-    .get() as { v: number }
-  const current = Number(appliedRow.v)
+    .get() as { v: number };
+  const current = Number(appliedRow.v);
 
   const record = db.prepare(
     'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
-  )
+  );
 
   for (const migration of MIGRATIONS) {
-    if (migration.version <= current) continue
+    if (migration.version <= current) continue;
     const run = db.transaction
       ? db.transaction(() => {
-          migration.up(db)
-          record.run(migration.version, migration.name, new Date().toISOString())
+          migration.up(db);
+          record.run(migration.version, migration.name, new Date().toISOString());
         })
       : () => {
-          migration.up(db)
-          record.run(migration.version, migration.name, new Date().toISOString())
-        }
-    run()
+          migration.up(db);
+          record.run(migration.version, migration.name, new Date().toISOString());
+        };
+    run();
   }
 }

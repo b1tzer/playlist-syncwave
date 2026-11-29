@@ -1,8 +1,8 @@
 interface ToggleSwitchProps {
-  checked: boolean
-  onChange: (next: boolean) => void
+  checked: boolean;
+  onChange: (next: boolean) => void;
   /** 无障碍名称（设置项标题），读屏可读；缺省时回退通用描述 */
-  ariaLabel?: string
+  ariaLabel?: string;
 }
 
 /** 开关（role=switch），设置页共用 */
@@ -23,5 +23,5 @@ export default function ToggleSwitch({ checked, onChange, ariaLabel }: ToggleSwi
         }`}
       />
     </button>
-  )
+  );
 }

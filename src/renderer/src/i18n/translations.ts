@@ -1,8 +1,8 @@
 /** 界面文案词典：zh-CN 为基准，en-US 必须覆盖全部键（下方 satisfies 校验）。 */
 
-export type Locale = 'zh-CN' | 'en-US'
+export type Locale = 'zh-CN' | 'en-US';
 
-export const LOCALES: Locale[] = ['zh-CN', 'en-US']
+export const LOCALES: Locale[] = ['zh-CN', 'en-US'];
 
 const zhCN = {
   'app.title': 'SyncWave · 歌单同步',
@@ -130,7 +130,8 @@ const zhCN = {
   'localPlaylist.listTitle': '本地歌单',
   'localPlaylist.new': '新建',
   'localPlaylist.empty': '暂无本地歌单',
-  'localPlaylist.emptyHint': '在「快速创建」页解析歌曲后点击「保存到本地」，或在右侧从平台搜索添加歌曲',
+  'localPlaylist.emptyHint':
+    '在「快速创建」页解析歌曲后点击「保存到本地」，或在右侧从平台搜索添加歌曲',
   'localPlaylist.namePlaceholder': '歌单名',
   'localPlaylist.create': '创建',
   'localPlaylist.cancel': '取消',
@@ -177,6 +178,7 @@ const zhCN = {
   'login.uid': 'UID: {value}',
   'login.pending': '正在完善账号资料…',
   'login.disconnected': '未连接',
+  'login.expiredStatus': '登录已失效，请重新登录',
   'login.logout': '退出',
   'login.gettingQr': '获取二维码…',
   'login.scanLogin': '扫码登录',
@@ -193,7 +195,8 @@ const zhCN = {
   'login.webLogin': '网页登录',
   'login.webWaiting': '等待登录…',
   'login.webSuccessDetail': '已登录 {platform}',
-  'login.statusQueryFailedDetail': '登录凭证已保存，但 {platform} 账号信息查询失败，重启应用后自动恢复',
+  'login.statusQueryFailedDetail':
+    '登录凭证已保存，但 {platform} 账号信息查询失败，重启应用后自动恢复',
   'login.smsLogin': '手机号登录',
   'login.smsTitle': '手机号验证码登录',
   'login.phonePlaceholder': '请输入手机号',
@@ -361,9 +364,9 @@ const zhCN = {
   'encyclopedia.expandLyrics': '展开全部歌词',
   'encyclopedia.collapseLyrics': '收起歌词',
   'encyclopedia.openInPlatform': '在平台打开',
-} as const
+} as const;
 
-export type TranslationKey = keyof typeof zhCN
+export type TranslationKey = keyof typeof zhCN;
 
 const enUS: Record<TranslationKey, string> = {
   'app.title': 'SyncWave · Playlist Sync',
@@ -378,7 +381,8 @@ const enUS: Record<TranslationKey, string> = {
   'textCreator.title': 'Quick Create from Text',
   'textCreator.subtitle':
     'Paste a song list, one per line, in common formats like "Title - Artist"; field order is auto-detected, ready for one-click sync to the target platform.',
-  'textCreator.tagPlaceholder': 'Type or paste a song list; press Enter to turn each line into a tag',
+  'textCreator.tagPlaceholder':
+    'Type or paste a song list; press Enter to turn each line into a tag',
   'textCreator.duplicateHint': 'Duplicate song; it will be skipped when creating',
   'textCreator.clear': 'Clear',
   'textCreator.saveLocal': 'Save locally',
@@ -418,7 +422,8 @@ const enUS: Record<TranslationKey, string> = {
   'confirmDialog.pickHint': 'Click to pick the matching version',
   'confirmDialog.skipThis': 'Skip this song',
   'confirmDialog.skipHint': 'Skip this song without adding any version',
-  'confirmDialog.skippedNote': 'Skipped — this song will not be added. Pick a candidate above to re-select.',
+  'confirmDialog.skippedNote':
+    'Skipped — this song will not be added. Pick a candidate above to re-select.',
   'confirmDialog.dismiss': 'Later',
   'confirmDialog.abandon': 'Abandon',
   'confirmDialog.abandonConfirm': 'Abandon?',
@@ -492,7 +497,8 @@ const enUS: Record<TranslationKey, string> = {
   'localPlaylist.listTitle': 'Local playlists',
   'localPlaylist.new': 'New',
   'localPlaylist.empty': 'No local playlists yet',
-  'localPlaylist.emptyHint': 'Parse songs on "Quick Create" and tap "Save locally", or search a platform to add songs',
+  'localPlaylist.emptyHint':
+    'Parse songs on "Quick Create" and tap "Save locally", or search a platform to add songs',
   'localPlaylist.namePlaceholder': 'Playlist name',
   'localPlaylist.create': 'Create',
   'localPlaylist.cancel': 'Cancel',
@@ -539,6 +545,7 @@ const enUS: Record<TranslationKey, string> = {
   'login.uid': 'UID: {value}',
   'login.pending': 'Finishing account setup…',
   'login.disconnected': 'Not connected',
+  'login.expiredStatus': 'Session expired, please sign in again',
   'login.logout': 'Log out',
   'login.gettingQr': 'Getting QR code…',
   'login.scanLogin': 'Scan to log in',
@@ -611,7 +618,8 @@ const enUS: Record<TranslationKey, string> = {
   'syncHistory.stopTask': 'Stop task',
   'syncHistory.stuckHint': 'Task stuck? You can stop the task.',
   'syncHistory.retryTask': 'Re-run',
-  'syncHistory.retryTaskHint': 'Reuse the original input and matched results; unmatched items are searched again',
+  'syncHistory.retryTaskHint':
+    'Reuse the original input and matched results; unmatched items are searched again',
   'syncHistory.retryNoInput': 'This task has no reusable input and cannot be re-run',
   'taskCenter.syncing': 'Syncing',
   'taskCenter.done': 'Sync complete',
@@ -641,18 +649,22 @@ const enUS: Record<TranslationKey, string> = {
   'settings.autoLaunch': 'Launch at startup',
   'settings.autoLaunchDesc': 'Automatically run SyncWave after login',
   'settings.matchStrategy': 'Match strategy',
-  'settings.matchStrategyDesc': 'How strict auto-matching is: loose may pick the wrong version, strict may miss matches',
+  'settings.matchStrategyDesc':
+    'How strict auto-matching is: loose may pick the wrong version, strict may miss matches',
   'settings.matchLoose': 'Loose',
   'settings.matchBalanced': 'Balanced',
   'settings.matchStrict': 'Strict',
   'settings.matchValue': 'Threshold {value}',
   'settings.syncRetries': 'Search retries',
-  'settings.syncRetriesDesc': 'Max retries for retryable errors like rate limits or timeouts (0 - 5)',
+  'settings.syncRetriesDesc':
+    'Max retries for retryable errors like rate limits or timeouts (0 - 5)',
   'settings.syncInterval': 'Search interval',
-  'settings.syncIntervalDesc': 'Min interval between searches to avoid platform rate limits (300 - 3000ms)',
+  'settings.syncIntervalDesc':
+    'Min interval between searches to avoid platform rate limits (300 - 3000ms)',
   'settings.syncIntervalUnit': '{value} ms',
   'settings.resetDefaults': 'Reset to defaults',
-  'settings.resetDefaultsDesc': 'Restore the match strategy and search parameters to their defaults',
+  'settings.resetDefaultsDesc':
+    'Restore the match strategy and search parameters to their defaults',
   'settings.resetDone': 'Sync parameters restored to defaults',
   'settings.saveFailed': 'Failed to save settings',
   'settings.proxy': 'Network proxy',
@@ -680,7 +692,8 @@ const enUS: Record<TranslationKey, string> = {
   'settings.updateFailed': 'Update check failed',
   'settings.updateDevMode': 'Auto update is unavailable in dev mode',
   'settings.clearCache': 'Clear song cache',
-  'settings.clearCacheDesc': 'Delete all cached playlist and song data; they will be re-fetched from platforms on next access',
+  'settings.clearCacheDesc':
+    'Delete all cached playlist and song data; they will be re-fetched from platforms on next access',
   'settings.clearCacheConfirm': 'Confirm? Cached data must be re-fetched online after clearing',
   'settings.cancel': 'Cancel',
   'settings.clearCacheDone': 'Cleared {playlists} playlists and {songs} songs from cache',
@@ -725,26 +738,26 @@ const enUS: Record<TranslationKey, string> = {
   'encyclopedia.expandLyrics': 'Show full lyrics',
   'encyclopedia.collapseLyrics': 'Collapse',
   'encyclopedia.openInPlatform': 'Open in platform',
-}
+};
 
 export const translations: Record<Locale, Record<TranslationKey, string>> = {
   'zh-CN': zhCN,
   'en-US': enUS,
-}
+};
 
-export type TranslateParams = Record<string, string | number>
+export type TranslateParams = Record<string, string | number>;
 
 export function translate(locale: Locale, key: TranslationKey, params?: TranslateParams): string {
   // 单语缺键时回退中文文案，避免用户看到 `sidebar.playlists` 这类原始 key
-  const raw = translations[locale][key] ?? translations['zh-CN'][key]
-  if (raw === undefined) return key
-  if (!params) return raw
+  const raw = translations[locale][key] ?? translations['zh-CN'][key];
+  if (raw === undefined) return key;
+  if (!params) return raw;
   return raw.replace(/\{(\w+)\}/g, (match, name: string) =>
     name in params ? String(params[name]) : match,
-  )
+  );
 }
 
 /** 从持久化设置还原语言，非法值回退 zh-CN。 */
 export function normalizeLocale(value: unknown): Locale {
-  return value === 'en-US' || value === 'zh-CN' ? value : 'zh-CN'
+  return value === 'en-US' || value === 'zh-CN' ? value : 'zh-CN';
 }

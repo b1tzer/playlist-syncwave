@@ -1,23 +1,21 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, renderHook } from '@testing-library/react'
-import type { ReactNode } from 'react'
-import type { MatchQuery } from '@core/models/match'
-import type { SyncReport, SyncTaskRecord } from '@core/models/sync'
-import { useSyncRunner } from '../../../src/renderer/src/sync/useSyncRunner'
-import { useAppStore } from '../../../src/renderer/src/stores/appStore'
-import { I18nProvider } from '../../../src/renderer/src/i18n'
-import { installMockElectronAPI } from '../helpers/mockElectronAPI'
-import { resetStores } from '../helpers/resetStores'
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import type { MatchQuery } from '@core/models/match';
+import type { SyncReport, SyncTaskRecord } from '@core/models/sync';
+import { useSyncRunner } from '../../../src/renderer/src/sync/useSyncRunner';
+import { useAppStore } from '../../../src/renderer/src/stores/appStore';
+import { I18nProvider } from '../../../src/renderer/src/i18n';
+import { installMockElectronAPI } from '../helpers/mockElectronAPI';
+import { resetStores } from '../helpers/resetStores';
 
-const wrapper = ({ children }: { children: ReactNode }) => (
-  <I18nProvider>{children}</I18nProvider>
-)
+const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
 
 const queries: MatchQuery[] = [
   { title: '歌A', artist: '歌手A' },
   { title: '歌B', artist: '歌手B' },
-]
+];
 
 const doneReport: SyncReport = {
   status: 'done',
@@ -34,7 +32,7 @@ const doneReport: SyncReport = {
     status: 'matched' as const,
     songId: `song-${i}`,
   })),
-}
+};
 
 const choiceReport: SyncReport = {
   ...doneReport,
@@ -46,144 +44,142 @@ const choiceReport: SyncReport = {
       candidates: [{ id: 'c-1', title: '歌A', artist: '歌手A' }],
     },
   ],
-}
+};
 
-const stoppedReport: SyncReport = { ...doneReport, status: 'stopped', added: 1, matched: 1 }
+const stoppedReport: SyncReport = { ...doneReport, status: 'stopped', added: 1, matched: 1 };
 
 type ProgressCb = (p: {
-  platform: string
-  taskId: string
-  ratio: number
-  stage: 'matching' | 'adding'
-}) => void
+  platform: string;
+  taskId: string;
+  ratio: number;
+  stage: 'matching' | 'adding';
+}) => void;
 
-const tasks = (): SyncTaskRecord[] => useAppStore.getState().tasks
+const tasks = (): SyncTaskRecord[] => useAppStore.getState().tasks;
 
 beforeEach(() => {
-  resetStores()
-  installMockElectronAPI()
-})
+  resetStores();
+  installMockElectronAPI();
+});
 
 describe('useSyncRunner — 同步流程收敛到 appStore（单一写入源）', () => {
   it('done：任务收敛为终态记录，计数与明细自洽', async () => {
-    installMockElectronAPI()
+    installMockElectronAPI();
     vi.mocked(window.electronAPI.platforms.syncPlaylist).mockResolvedValue({
       taskId: 'x',
       report: doneReport,
-    })
-    const { result } = renderHook(() => useSyncRunner(), { wrapper })
+    });
+    const { result } = renderHook(() => useSyncRunner(), { wrapper });
     await act(async () => {
       await result.current.run({
         targetPlatform: 'netease',
         queries,
         name: '新歌单',
         source: 'text-import',
-      })
-    })
-    const task = tasks()[0]
-    expect(task.status).toBe('done')
-    expect(task.name).toBe('新歌单')
-    expect(task.playlistId).toBe('pl-1')
-    expect(task.added).toBe(2)
-    expect(task.failed).toBe(0)
-    expect(window.electronAPI.syncHistory.upsert).toHaveBeenCalled()
-  })
+      });
+    });
+    const task = tasks()[0];
+    expect(task.status).toBe('done');
+    expect(task.name).toBe('新歌单');
+    expect(task.playlistId).toBe('pl-1');
+    expect(task.added).toBe(2);
+    expect(task.failed).toBe(0);
+    expect(window.electronAPI.syncHistory.upsert).toHaveBeenCalled();
+  });
 
   it('choice-needed：待确认会话写入 store', async () => {
     vi.mocked(window.electronAPI.platforms.syncPlaylist).mockResolvedValue({
       taskId: 'x',
       report: choiceReport,
-    })
-    const { result } = renderHook(() => useSyncRunner(), { wrapper })
+    });
+    const { result } = renderHook(() => useSyncRunner(), { wrapper });
     await act(async () => {
       await result.current.run({
         targetPlatform: 'netease',
         queries,
         name: '',
         source: 'text-import',
-      })
-    })
-    expect(useAppStore.getState().pendingConfirm?.target).toBe('netease')
-    expect(useAppStore.getState().pendingConfirm?.choices).toHaveLength(1)
-  })
+      });
+    });
+    expect(useAppStore.getState().pendingConfirm?.target).toBe('netease');
+    expect(useAppStore.getState().pendingConfirm?.choices).toHaveLength(1);
+  });
 
   it('stopped：任务归为 stopped，保留已写入部分', async () => {
     vi.mocked(window.electronAPI.platforms.syncPlaylist).mockResolvedValue({
       taskId: 'x',
       report: stoppedReport,
-    })
-    const { result } = renderHook(() => useSyncRunner(), { wrapper })
+    });
+    const { result } = renderHook(() => useSyncRunner(), { wrapper });
     await act(async () => {
       await result.current.run({
         targetPlatform: 'netease',
         queries,
         name: '新歌单',
         source: 'text-import',
-      })
-    })
-    expect(tasks()[0].status).toBe('stopped')
-    expect(tasks()[0].added).toBe(1)
-  })
+      });
+    });
+    expect(tasks()[0].status).toBe('stopped');
+    expect(tasks()[0].added).toBe(1);
+  });
 
   it('整体异常：任务收敛为 failed，明细全失败', async () => {
-    vi.mocked(window.electronAPI.platforms.syncPlaylist).mockRejectedValue(
-      new Error('服务不可用'),
-    )
-    const { result } = renderHook(() => useSyncRunner(), { wrapper })
+    vi.mocked(window.electronAPI.platforms.syncPlaylist).mockRejectedValue(new Error('服务不可用'));
+    const { result } = renderHook(() => useSyncRunner(), { wrapper });
     await act(async () => {
       await result.current.run({
         targetPlatform: 'netease',
         queries,
         name: '新歌单',
         source: 'text-import',
-      })
-    })
-    const task = tasks()[0]
-    expect(task.status).toBe('failed')
-    expect(task.failed).toBe(2)
-    expect(task.detail).toHaveLength(2)
-  })
+      });
+    });
+    const task = tasks()[0];
+    expect(task.status).toBe('failed');
+    expect(task.failed).toBe(2);
+    expect(task.detail).toHaveLength(2);
+  });
 
   it('进度事件字段级合并：patchTask 不覆盖主进程已改名字段（回归：快照覆盖丢字段）', async () => {
-    const api = installMockElectronAPI()
-    let progressCb: ProgressCb | null = null
-    let resolveReport: ((v: { taskId: string; report: SyncReport }) => void) | null = null
+    const api = installMockElectronAPI();
+    let progressCb: ProgressCb | null = null;
+    let resolveReport: ((v: { taskId: string; report: SyncReport }) => void) | null = null;
     vi.mocked(api.platforms.onSyncProgress).mockImplementation((cb) => {
-      progressCb = cb as never
-      return () => {}
-    })
+      progressCb = cb as never;
+      return () => {};
+    });
     // syncPlaylist 挂起：中途模拟「进度事件到达前主进程已广播改名」，再断言再收尾
     vi.mocked(api.platforms.syncPlaylist).mockImplementation(
-      async (platform: string, taskId: string) => {
-        const current = useAppStore.getState().tasks.find((t) => t.status === 'running')
+      async (platform: string, req: { taskId: string }) => {
+        const current = useAppStore.getState().tasks.find((t) => t.status === 'running');
         if (current) {
-          useAppStore.getState().applyBroadcastTask({ ...current, name: '主进程改名' })
+          useAppStore.getState().applyBroadcastTask({ ...current, name: '主进程改名' });
         }
-        progressCb?.({ platform, taskId, ratio: 0.5, stage: 'matching' })
+        progressCb?.({ platform, taskId: req.taskId, ratio: 0.5, stage: 'matching' });
         return new Promise((resolve) => {
-          resolveReport = resolve
-        })
+          resolveReport = resolve;
+        });
       },
-    )
-    const { result } = renderHook(() => useSyncRunner(), { wrapper })
-    let pending: Promise<unknown> | null = null
+    );
+    const { result } = renderHook(() => useSyncRunner(), { wrapper });
+    let pending: Promise<unknown> | null = null;
     act(() => {
       pending = result.current.run({
         targetPlatform: 'netease',
         queries,
         name: '原始名',
         source: 'text-import',
-      })
-    })
+      });
+    });
     // 进度事件只合并 progress 字段：主进程改名不被覆盖
-    const mid = tasks()[0]
-    expect(mid.progress).toBe(0.5)
-    expect(mid.name).toBe('主进程改名')
+    const mid = tasks()[0];
+    expect(mid.progress).toBe(0.5);
+    expect(mid.name).toBe('主进程改名');
     // 收尾：终态以主进程终态为准
     await act(async () => {
-      resolveReport?.({ taskId: 'x', report: doneReport })
-      await pending
-    })
-    expect(tasks()[0].status).toBe('done')
-  })
-})
+      resolveReport?.({ taskId: 'x', report: doneReport });
+      await pending;
+    });
+    expect(tasks()[0].status).toBe('done');
+  });
+});

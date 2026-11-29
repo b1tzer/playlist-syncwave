@@ -1,5 +1,5 @@
-import type { PlatformAdapter } from './base'
-import type { PlatformMeta } from '@core/models/platform'
+import type { PlatformAdapter } from './base';
+import type { PlatformMeta } from '@core/models/platform';
 
 /**
  * 平台适配器构造上下文：由主进程注入。
@@ -7,7 +7,7 @@ import type { PlatformMeta } from '@core/models/platform'
  */
 export interface AdapterContext {
   /** 应用数据目录（等价 app.getPath('userData')） */
-  userDataDir: string
+  userDataDir: string;
 }
 
 /**
@@ -18,7 +18,7 @@ export interface AdapterContext {
  */
 export interface PlatformModule {
   /** 平台元数据（名称/图标/能力/登录渠道），供注册表与渲染层动态消费 */
-  meta: PlatformMeta
+  meta: PlatformMeta;
   /** 创建适配器：可在此完成重依赖加载（require 第三方 API 包）、本地服务启动等初始化 */
-  createAdapter: (ctx: AdapterContext) => PlatformAdapter | Promise<PlatformAdapter>
+  createAdapter: (ctx: AdapterContext) => PlatformAdapter | Promise<PlatformAdapter>;
 }

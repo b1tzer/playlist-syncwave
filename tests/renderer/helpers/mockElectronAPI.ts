@@ -1,5 +1,5 @@
-import { vi } from 'vitest'
-import type { ElectronAPI } from '../../../src/preload/index'
+import { vi } from 'vitest';
+import type { ElectronAPI } from '../../../src/preload/index';
 
 /**
  * 渲染层测试统一 mock：挂载到 window.electronAPI。
@@ -8,8 +8,8 @@ import type { ElectronAPI } from '../../../src/preload/index'
  */
 export function installMockElectronAPI(
   opts: {
-    initialSettings?: { language: string; theme?: string }
-    platform?: string
+    initialSettings?: { language: string; theme?: string };
+    platform?: string;
   } = {},
 ): ElectronAPI {
   const api = {
@@ -21,6 +21,7 @@ export function installMockElectronAPI(
       stopSync: vi.fn().mockResolvedValue(undefined),
       list: vi.fn().mockResolvedValue([]),
       loginStatus: vi.fn().mockResolvedValue(null),
+      hasCredential: vi.fn().mockResolvedValue(false),
       listPendingConfirms: vi.fn().mockResolvedValue([]),
       syncPlaylist: vi.fn().mockResolvedValue(undefined),
       onSyncProgress: vi.fn(() => () => {}),
@@ -47,8 +48,8 @@ export function installMockElectronAPI(
       onStatus: vi.fn(() => () => {}),
       onCheckRequested: vi.fn(() => () => {}),
     },
-  } as unknown as ElectronAPI
+  } as unknown as ElectronAPI;
 
-  ;(window as unknown as { electronAPI: unknown }).electronAPI = api
-  return api
+  (window as unknown as { electronAPI: unknown }).electronAPI = api;
+  return api;
 }

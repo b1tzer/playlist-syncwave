@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
-import { describe, expect, it, beforeEach } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
-import type { SyncTaskRecord } from '@core/models/sync'
-import type { MatchQuery } from '@core/models/match'
-import SyncHistory from '../../src/renderer/src/components/SyncHistory'
-import { I18nProvider } from '../../src/renderer/src/i18n'
-import { useAppStore } from '../../src/renderer/src/stores/appStore'
-import { installMockElectronAPI } from './helpers/mockElectronAPI'
-import { resetStores } from './helpers/resetStores'
+import { describe, expect, it, beforeEach } from 'vitest';
+import { cleanup, render } from '@testing-library/react';
+import type { SyncTaskRecord } from '@core/models/sync';
+import type { MatchQuery } from '@core/models/match';
+import SyncHistory from '../../src/renderer/src/components/SyncHistory';
+import { I18nProvider } from '../../src/renderer/src/i18n';
+import { useAppStore } from '../../src/renderer/src/stores/appStore';
+import { installMockElectronAPI } from './helpers/mockElectronAPI';
+import { resetStores } from './helpers/resetStores';
 
-const q = (title: string): MatchQuery => ({ title, artist: '某人' })
+const q = (title: string): MatchQuery => ({ title, artist: '某人' });
 
 const baseTask = (overrides: Partial<SyncTaskRecord>): SyncTaskRecord => ({
   id: 'task-1',
@@ -27,7 +27,7 @@ const baseTask = (overrides: Partial<SyncTaskRecord>): SyncTaskRecord => ({
   detail: [],
   rawInput: [],
   ...overrides,
-})
+});
 
 const platforms = [
   {
@@ -42,22 +42,22 @@ const platforms = [
     icon: 'queue_music',
     capabilities: { read: true, write: true },
   },
-]
+];
 
 const renderSyncHistory = (tasks: SyncTaskRecord[]) => {
-  useAppStore.setState({ tasks, platforms })
+  useAppStore.setState({ tasks, platforms });
   return render(
     <I18nProvider>
       <SyncHistory />
     </I18nProvider>,
-  )
-}
+  );
+};
 
 beforeEach(() => {
-  cleanup()
-  installMockElectronAPI()
-  resetStores()
-})
+  cleanup();
+  installMockElectronAPI();
+  resetStores();
+});
 
 describe('SyncHistory — 行摘要与来源展示', () => {
   it('失败任务显示失败原因，不再显示与明细矛盾的「成功 N」计数', () => {
@@ -72,13 +72,13 @@ describe('SyncHistory — 行摘要与来源展示', () => {
         query: q(`歌${i}`),
         status: 'matched' as const,
       })),
-    })
-    const view = renderSyncHistory([task])
-    const row = view.container.querySelector('[data-testid]') ?? view.container
-    expect(row.textContent).toContain('目标平台服务不可用')
+    });
+    const view = renderSyncHistory([task]);
+    const row = view.container.querySelector('[data-testid]') ?? view.container;
+    expect(row.textContent).toContain('目标平台服务不可用');
     // 失败状态不再渲染「成功: 15」这类误导计数
-    expect(row.textContent).not.toMatch(/成功:\s*15/)
-  })
+    expect(row.textContent).not.toMatch(/成功:\s*15/);
+  });
 
   it('失败任务（明细已收敛为全失败）行摘要显示失败原因', () => {
     const task = baseTask({
@@ -93,11 +93,11 @@ describe('SyncHistory — 行摘要与来源展示', () => {
         reason: 'add-failed' as const,
         message: '写入超时',
       })),
-    })
-    const view = renderSyncHistory([task])
-    expect(view.container.textContent).toContain('写入超时')
-    expect(view.container.textContent).not.toMatch(/成功:\s*15/)
-  })
+    });
+    const view = renderSyncHistory([task]);
+    expect(view.container.textContent).toContain('写入超时');
+    expect(view.container.textContent).not.toMatch(/成功:\s*15/);
+  });
 
   it('已完成任务：失败计数以明细为权威口径（标量 failed 与明细脱节的历史数据自动纠正）', () => {
     const task = baseTask({
@@ -118,34 +118,34 @@ describe('SyncHistory — 行摘要与来源展示', () => {
           message: '未找到',
         })),
       ],
-    })
-    const view = renderSyncHistory([task])
+    });
+    const view = renderSyncHistory([task]);
     // 成功数以写入数为准；失败数按明细派生（展开「失败 5 首」与行摘要一致）
-    expect(view.container.textContent).toMatch(/成功:\s*10/)
-    expect(view.container.textContent).toMatch(/失败:\s*5/)
-  })
+    expect(view.container.textContent).toMatch(/成功:\s*10/);
+    expect(view.container.textContent).toMatch(/失败:\s*5/);
+  });
 
   it('来源 local-playlist 显示「本地」，不再原样显示 local-playlist', () => {
-    const task = baseTask({ source: 'local-playlist' })
-    const view = renderSyncHistory([task])
-    expect(view.container.textContent).toContain('本地')
-    expect(view.container.textContent).not.toContain('local-playlist')
-  })
+    const task = baseTask({ source: 'local-playlist' });
+    const view = renderSyncHistory([task]);
+    expect(view.container.textContent).toContain('本地');
+    expect(view.container.textContent).not.toContain('local-playlist');
+  });
 
   it('来源 text-import 显示「文本导入」', () => {
-    const view = renderSyncHistory([baseTask({ source: 'text-import' })])
-    expect(view.container.textContent).toContain('文本导入')
-  })
+    const view = renderSyncHistory([baseTask({ source: 'text-import' })]);
+    expect(view.container.textContent).toContain('文本导入');
+  });
 
   it('平台歌单导入显示来源与目标平台名（A 平台 → B 平台），不再显示「歌单导入」', () => {
-    const view = renderSyncHistory([baseTask({ source: 'playlist-import:qqmusic' })])
-    expect(view.container.textContent).toContain('QQ 音乐')
-    expect(view.container.textContent).toContain('网易云音乐')
-    expect(view.container.textContent).not.toContain('歌单导入')
-  })
+    const view = renderSyncHistory([baseTask({ source: 'playlist-import:qqmusic' })]);
+    expect(view.container.textContent).toContain('QQ 音乐');
+    expect(view.container.textContent).toContain('网易云音乐');
+    expect(view.container.textContent).not.toContain('歌单导入');
+  });
 
   it('旧任务 playlist-import（无来源平台信息）兜底显示「歌单导入」', () => {
-    const view = renderSyncHistory([baseTask({ source: 'playlist-import' })])
-    expect(view.container.textContent).toContain('歌单导入')
-  })
-})
+    const view = renderSyncHistory([baseTask({ source: 'playlist-import' })]);
+    expect(view.container.textContent).toContain('歌单导入');
+  });
+});

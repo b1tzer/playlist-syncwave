@@ -1,12 +1,12 @@
-import { useEffect } from 'react'
-import { useI18n } from '../i18n'
+import { useEffect } from 'react';
+import { useI18n } from '../i18n';
 
 interface PlaylistDeleteDialogProps {
   /** 待删除歌单名；null 表示不显示 */
-  name: string | null
-  busy?: boolean
-  onCancel: () => void
-  onConfirm: () => void
+  name: string | null;
+  busy?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
 }
 
 /** 平台歌单与本地歌单共用的删除确认弹层 */
@@ -16,18 +16,18 @@ export default function PlaylistDeleteDialog({
   onCancel,
   onConfirm,
 }: PlaylistDeleteDialogProps) {
-  const { t } = useI18n()
+  const { t } = useI18n();
 
   useEffect(() => {
-    if (name === null) return
+    if (name === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [name, onCancel])
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [name, onCancel]);
 
-  if (name === null) return null
+  if (name === null) return null;
 
   return (
     <div
@@ -62,5 +62,5 @@ export default function PlaylistDeleteDialog({
         </div>
       </div>
     </div>
-  )
+  );
 }

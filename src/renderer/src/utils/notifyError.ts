@@ -1,5 +1,5 @@
-import { notify } from '../components/toast'
-import { isUserReadableMessage, normalizeIpcError } from '@core/ipcError'
+import { notify } from '../components/toast';
+import { isUserReadableMessage, normalizeIpcError } from '@core/ipcError';
 
 /**
  * 错误统一出口：右上角 toast 提示，且绝不透传代码性报错。
@@ -7,10 +7,10 @@ import { isUserReadableMessage, normalizeIpcError } from '@core/ipcError'
  * 其余（IPC 包装、状态码、网络错误、堆栈等）回退为通用标题，不给用户看技术细节。
  */
 export function notifyError(e: unknown, title: string): void {
-  const raw = normalizeIpcError(e)
+  const raw = normalizeIpcError(e);
   if (raw && isUserReadableMessage(raw)) {
-    notify('error', title, raw)
+    notify('error', title, raw);
   } else {
-    notify('error', title)
+    notify('error', title);
   }
 }

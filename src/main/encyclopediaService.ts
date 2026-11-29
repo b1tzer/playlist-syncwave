@@ -1,4 +1,4 @@
-import type { PlatformAdapter, PlatformEncyclopedia } from '../platforms/base'
+import type { PlatformAdapter, PlatformEncyclopedia } from '../platforms/base';
 import type {
   EncyclopediaCandidate,
   EncyclopediaConfirmRequest,
@@ -6,22 +6,22 @@ import type {
   EncyclopediaKind,
   EncyclopediaLookupResult,
   EncyclopediaQuery,
-} from '@core/models/encyclopedia'
-import { createLogger } from '@core/logging'
-import { simplify } from '@core/simplify'
-import { createTokenBucket, type TokenBucket } from './tokenBucket'
-import { LruCache } from './lruCache'
-import { withTimeout } from './withTimeout'
-import type { EncyclopediaStore } from './encyclopediaStore'
+} from '@core/models/encyclopedia';
+import { createLogger } from '@core/logging';
+import { simplify } from '@core/simplify';
+import { createTokenBucket, type TokenBucket } from './tokenBucket';
+import { LruCache } from './lruCache';
+import { withTimeout } from './withTimeout';
+import type { EncyclopediaStore } from './encyclopediaStore';
 
 /** 名字归一化：简繁转换 + 小写 + 空白折叠，用于候选打分比较 */
 export function normalizeName(raw: string): string {
-  return simplify(raw.trim().toLowerCase()).replace(/\s+/g, ' ')
+  return simplify(raw.trim().toLowerCase()).replace(/\s+/g, ' ');
 }
 
 export interface RankedCandidate {
-  candidate: EncyclopediaCandidate
-  score: number
+  candidate: EncyclopediaCandidate;
+  score: number;
 }
 
 /**
@@ -37,28 +37,28 @@ export function rankCandidates(
   name: string,
   candidates: EncyclopediaCandidate[],
 ): RankedCandidate[] {
-  const target = normalizeName(name)
+  const target = normalizeName(name);
   const nameSignal = (raw: string): number => {
-    const normalized = normalizeName(raw)
-    if (normalized === target) return 1000
-    if (normalized.startsWith(target) || target.startsWith(normalized)) return 600
-    if (normalized.includes(target) || target.includes(normalized)) return 400
-    return 0
-  }
+    const normalized = normalizeName(raw);
+    if (normalized === target) return 1000;
+    if (normalized.startsWith(target) || target.startsWith(normalized)) return 600;
+    if (normalized.includes(target) || target.includes(normalized)) return 400;
+    return 0;
+  };
   return candidates
     .map((candidate) => {
-      let score = nameSignal(candidate.name)
+      let score = nameSignal(candidate.name);
       for (const alias of candidate.aliases ?? []) {
         // 别名信号整体低一档：100 分差保证名字精确候选优先于「前缀+别名精确」候选
-        score = Math.max(score, nameSignal(alias) - 100)
+        score = Math.max(score, nameSignal(alias) - 100);
       }
 
       if (candidate.followerCount !== undefined && candidate.followerCount > 0) {
-        score += Math.min(20, Math.log10(candidate.followerCount) * 3)
+        score += Math.min(20, Math.log10(candidate.followerCount) * 3);
       }
-      return { candidate, score }
+      return { candidate, score };
     })
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.score - a.score);
 }
 
 /**
@@ -67,7 +67,7 @@ export function rankCandidates(
  * 直达详情接口必 404；判定无效时回退名字搜索。
  */
 export function isValidEntityId(id: string | undefined): id is string {
-  return typeof id === 'string' && id.length > 0 && id !== '0'
+  return typeof id === 'string' && id.length > 0 && id !== '0';
 }
 
 /**
@@ -77,34 +77,34 @@ export function isValidEntityId(id: string | undefined): id is string {
  * 满足则服务层直接拉详情，否则返回候选列表让用户点选。
  */
 export function decideDirect(ranked: RankedCandidate[]): boolean {
-  if (ranked.length === 0) return false
-  const top = ranked[0]
-  if (!isValidEntityId(top.candidate.id)) return false
-  const second = ranked[1]
-  return top.score >= 900 && (second === undefined || second.score < 900)
+  if (ranked.length === 0) return false;
+  const top = ranked[0];
+  if (!isValidEntityId(top.candidate.id)) return false;
+  const second = ranked[1];
+  return top.score >= 900 && (second === undefined || second.score < 900);
 }
 
-const LRU_CAPACITY = 200
+const LRU_CAPACITY = 200;
 /** 每平台一个令牌桶：容量 10，每 500ms 补充一枚（低频点击交互足够宽松） */
-const BUCKET_CAPACITY = 10
-const BUCKET_REFILL_MS = 500
+const BUCKET_CAPACITY = 10;
+const BUCKET_REFILL_MS = 500;
 
 /** 平台接口超时：挂起请求不永久占用单飞槽位、面板不无限转圈 */
-const PLATFORM_TIMEOUT_MS = 10_000
+const PLATFORM_TIMEOUT_MS = 10_000;
 
 /** 缓存键构造（lookup 与失效逻辑同源，格式变更必须改这里） */
 function cacheKeyPrefix(platform: string, kind: EncyclopediaKind, name: string): string {
-  return `${platform}|${kind}|${normalizeName(name)}|`
+  return `${platform}|${kind}|${normalizeName(name)}|`;
 }
 
 /** 查询缓存键：forceSearch（换一个）结果独立，避免命中直达路径的缓存 */
 function cacheKey(query: EncyclopediaQuery): string {
-  return `${cacheKeyPrefix(query.platform, query.kind, query.name)}${query.id ?? ''}|${query.forceSearch ? 'force' : 'normal'}`
+  return `${cacheKeyPrefix(query.platform, query.kind, query.name)}${query.id ?? ''}|${query.forceSearch ? 'force' : 'normal'}`;
 }
 
 /** 可缓存结果：仅内容直达与候选列表；限流/异常/无结果的空态不缓存（避免把瞬态失败冻结成永久空态） */
 function cacheable(result: EncyclopediaLookupResult): boolean {
-  return result.status === 'content' || result.status === 'candidates'
+  return result.status === 'content' || result.status === 'candidates';
 }
 
 /**
@@ -112,32 +112,32 @@ function cacheable(result: EncyclopediaLookupResult): boolean {
  * 面板是锦上添花的能力：任何一步失败都静默降级，绝不打扰用户。
  */
 export function createEncyclopediaService(deps: {
-  store: EncyclopediaStore
-  resolveAdapter: (platformId: string) => Promise<PlatformAdapter>
+  store: EncyclopediaStore;
+  resolveAdapter: (platformId: string) => Promise<PlatformAdapter>;
   /** 平台登录凭证（酷狗等需要登录态的平台）；未提供视为未登录 */
-  getCredential?: (platformId: string) => string | null
-  now?: () => number
+  getCredential?: (platformId: string) => string | null;
+  now?: () => number;
 }) {
-  const log = createLogger({ module: 'encyclopedia' })
-  const now = deps.now ?? Date.now
-  const lru = new LruCache<EncyclopediaLookupResult>(LRU_CAPACITY)
-  const flights = new Map<string, Promise<EncyclopediaLookupResult>>()
-  const buckets = new Map<string, TokenBucket>()
+  const log = createLogger({ module: 'encyclopedia' });
+  const now = deps.now ?? Date.now;
+  const lru = new LruCache<EncyclopediaLookupResult>(LRU_CAPACITY);
+  const flights = new Map<string, Promise<EncyclopediaLookupResult>>();
+  const buckets = new Map<string, TokenBucket>();
 
   function bucketFor(key: string): TokenBucket {
-    let bucket = buckets.get(key)
+    let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = createTokenBucket(BUCKET_CAPACITY, BUCKET_REFILL_MS, now)
-      buckets.set(key, bucket)
+      bucket = createTokenBucket(BUCKET_CAPACITY, BUCKET_REFILL_MS, now);
+      buckets.set(key, bucket);
     }
-    return bucket
+    return bucket;
   }
 
   /** 纠偏确认后失效该名字的全部缓存（含 force 键），下一次查询走新映射直达 */
   function invalidateName(platform: string, kind: EncyclopediaKind, name: string): void {
-    const prefix = cacheKeyPrefix(platform, kind, name)
+    const prefix = cacheKeyPrefix(platform, kind, name);
     for (const key of lru.keys()) {
-      if (key.startsWith(prefix)) lru.delete(key)
+      if (key.startsWith(prefix)) lru.delete(key);
     }
   }
 
@@ -149,10 +149,10 @@ export function createEncyclopediaService(deps: {
     query: EncyclopediaQuery,
     mapping: { entityId: string } | null,
   ): string | undefined {
-    if (mapping) return mapping.entityId
-    if (query.kind === 'singer') return query.id
-    if (query.platform === 'qqmusic') return query.albumMid ?? query.albumId
-    return query.albumId ?? query.albumMid
+    if (mapping) return mapping.entityId;
+    if (query.kind === 'singer') return query.id;
+    if (query.platform === 'qqmusic') return query.albumMid ?? query.albumId;
+    return query.albumId ?? query.albumMid;
   }
 
   /** 拉面板内容（歌手歌曲/专辑曲目）；失败静默返回 null */
@@ -167,26 +167,26 @@ export function createEncyclopediaService(deps: {
       return await withTimeout(
         encyclopedia.detail(kind, id, name, credential),
         PLATFORM_TIMEOUT_MS,
-      )
+      );
     } catch {
-      return null
+      return null;
     }
   }
 
   async function doLookup(query: EncyclopediaQuery): Promise<EncyclopediaLookupResult> {
-    const adapter = await deps.resolveAdapter(query.platform)
-    const encyclopedia = adapter.encyclopedia
-    if (!encyclopedia) return { status: 'unsupported' }
+    const adapter = await deps.resolveAdapter(query.platform);
+    const encyclopedia = adapter.encyclopedia;
+    if (!encyclopedia) return { status: 'unsupported' };
 
     // 登录凭证始终注入（有登录态传登录 cookie；酷狗未登录时也带设备指纹调用）
-    const credential = deps.getCredential?.(query.platform) ?? undefined
+    const credential = deps.getCredential?.(query.platform) ?? undefined;
 
     if (!bucketFor(query.platform).tryTake()) {
       log.warn('encyclopedia.lookup', '触发限流，静默降级为空态', {
         platform: query.platform,
         kind: query.kind,
-      })
-      return { status: 'empty' }
+      });
+      return { status: 'empty' };
     }
 
     try {
@@ -195,28 +195,33 @@ export function createEncyclopediaService(deps: {
       const mapping =
         !query.forceSearch && query.id === undefined
           ? deps.store.find(query.platform, query.kind, query.name)
-          : null
-      const directId =
-        query.forceSearch
-          ? undefined
-          : (query.id ?? resolveEntityId(query, mapping))
+          : null;
+      const directId = query.forceSearch
+        ? undefined
+        : (query.id ?? resolveEntityId(query, mapping));
       if (isValidEntityId(directId)) {
-        const content = await fetchContent(encyclopedia, query.kind, directId, query.name, credential)
-        if (content) return { status: 'content', content }
+        const content = await fetchContent(
+          encyclopedia,
+          query.kind,
+          directId,
+          query.name,
+          credential,
+        );
+        if (content) return { status: 'content', content };
         // id 已失效（如平台清理数据）：清掉映射后走名字搜索
-        if (mapping) deps.store.remove(query.platform, query.kind, query.name)
+        if (mapping) deps.store.remove(query.platform, query.kind, query.name);
       } else if (mapping) {
         // 映射指向无效 id（空/0 等脏数据）：清掉后走名字搜索
-        deps.store.remove(query.platform, query.kind, query.name)
+        deps.store.remove(query.platform, query.kind, query.name);
       }
 
       // 2. 名字搜索 + 消歧打分
       const candidates = await withTimeout(
         encyclopedia.search(query.kind, query.name, credential),
         PLATFORM_TIMEOUT_MS,
-      )
-      if (candidates.length === 0) return { status: 'empty' }
-      const ranked = rankCandidates(query.name, candidates)
+      );
+      if (candidates.length === 0) return { status: 'empty' };
+      const ranked = rankCandidates(query.name, candidates);
       if (decideDirect(ranked)) {
         const content = await fetchContent(
           encyclopedia,
@@ -224,46 +229,49 @@ export function createEncyclopediaService(deps: {
           ranked[0].candidate.id,
           query.name,
           credential,
-        )
+        );
         // 详情接口不带图时（如酷狗歌手歌曲接口）用搜索候选的头像兜底
         if (content) {
           if (!content.imageUrl && ranked[0].candidate.picUrl) {
-            return { status: 'content', content: { ...content, imageUrl: ranked[0].candidate.picUrl } }
+            return {
+              status: 'content',
+              content: { ...content, imageUrl: ranked[0].candidate.picUrl },
+            };
           }
-          return { status: 'content', content }
+          return { status: 'content', content };
         }
         // 详情失败：退回候选列表让用户手动点选
       }
       // 过滤无 id 的残缺候选（不可点选确认）
-      const valid = ranked.filter((r) => r.candidate.id !== '')
-      return { status: 'candidates', candidates: valid.map((r) => r.candidate).slice(0, 10) }
+      const valid = ranked.filter((r) => r.candidate.id !== '');
+      return { status: 'candidates', candidates: valid.map((r) => r.candidate).slice(0, 10) };
     } catch (e) {
       log.warn('encyclopedia.lookup', '查询失败，静默降级为空态', {
         platform: query.platform,
         kind: query.kind,
         name: query.name,
         message: e instanceof Error ? e.message : String(e),
-      })
-      return { status: 'empty' }
+      });
+      return { status: 'empty' };
     }
   }
 
   async function lookup(query: EncyclopediaQuery): Promise<EncyclopediaLookupResult> {
-    const key = cacheKey(query)
-    const cached = lru.get(key)
-    if (cached !== undefined) return cached
+    const key = cacheKey(query);
+    const cached = lru.get(key);
+    if (cached !== undefined) return cached;
     // 单飞：并发同键查询共享同一次请求
-    const inFlight = flights.get(key)
-    if (inFlight) return inFlight
-    const promise = doLookup(query)
-    flights.set(key, promise)
+    const inFlight = flights.get(key);
+    if (inFlight) return inFlight;
+    const promise = doLookup(query);
+    flights.set(key, promise);
     try {
-      const result = await promise
+      const result = await promise;
       // 只有内容/候选结果进缓存：限流空态、异常空态不冻结，用户稍后重试仍能成功
-      if (cacheable(result)) lru.set(key, result)
-      return result
+      if (cacheable(result)) lru.set(key, result);
+      return result;
     } finally {
-      flights.delete(key)
+      flights.delete(key);
     }
   }
 
@@ -275,18 +283,18 @@ export function createEncyclopediaService(deps: {
         kind: req.kind,
         name: req.name,
         entityId: req.entityId,
-      })
-      return
+      });
+      return;
     }
-    deps.store.save(req.platform, req.kind, req.name, req.entityId, req.entityName)
-    invalidateName(req.platform, req.kind, req.name)
+    deps.store.save(req.platform, req.kind, req.name, req.entityId, req.entityName);
+    invalidateName(req.platform, req.kind, req.name);
     log.debug('encyclopedia.confirm', '已记录纠偏映射', {
       platform: req.platform,
       kind: req.kind,
       name: req.name,
       entityId: req.entityId,
-    })
+    });
   }
 
-  return { lookup, confirm }
+  return { lookup, confirm };
 }

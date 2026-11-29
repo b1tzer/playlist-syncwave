@@ -5,16 +5,16 @@
  */
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`请求超时（${ms}ms）`)), ms)
+    const timer = setTimeout(() => reject(new Error(`请求超时（${ms}ms）`)), ms);
     promise.then(
       (value) => {
-        clearTimeout(timer)
-        resolve(value)
+        clearTimeout(timer);
+        resolve(value);
       },
       (error: unknown) => {
-        clearTimeout(timer)
-        reject(error)
+        clearTimeout(timer);
+        reject(error);
       },
-    )
-  })
+    );
+  });
 }

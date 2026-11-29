@@ -1,8 +1,8 @@
 interface ProgressBarProps {
   /** 0~1 进度 */
-  ratio: number
+  ratio: number;
   /** 条下方的说明文本 */
-  label?: React.ReactNode
+  label?: React.ReactNode;
 }
 
 /** 通用进度条（同步历史 / 快速创建 / 歌单同步共用） */
@@ -15,9 +15,7 @@ export default function ProgressBar({ ratio, label }: ProgressBarProps) {
           style={{ width: `${Math.round(ratio * 100)}%` }}
         />
       </div>
-      {label && (
-        <p className="mt-1 font-label-sm text-label-sm text-on-surface-variant">{label}</p>
-      )}
+      {label && <p className="mt-1 font-label-sm text-label-sm text-on-surface-variant">{label}</p>}
     </div>
-  )
+  );
 }

@@ -1,5 +1,5 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import { normalizeIpcError } from '@core/ipcError'
+import { contextBridge, ipcRenderer } from 'electron';
+import { normalizeIpcError } from '@core/ipcError';
 import type {
   PlatformAccount,
   PlatformMeta,
@@ -8,14 +8,14 @@ import type {
   PlatformSongIdentifiers,
   QrLoginResult,
   QrLoginTicket,
-} from '@core/models/platform'
-import type { MatchQuery } from '@core/models/match'
+} from '@core/models/platform';
+import type { MatchQuery } from '@core/models/match';
 import type {
   EncyclopediaConfirmRequest,
   EncyclopediaLookupResult,
   EncyclopediaQuery,
-} from '@core/models/encyclopedia'
-import type { SongDetailData, SongDetailRequest } from '@core/models/songDetail'
+} from '@core/models/encyclopedia';
+import type { SongDetailData, SongDetailRequest } from '@core/models/songDetail';
 import type {
   SyncChoice,
   SyncItemResult,
@@ -23,19 +23,19 @@ import type {
   SyncReport,
   SyncSelection,
   SyncTaskRecord,
-} from '@core/models/sync'
+} from '@core/models/sync';
 import type {
   LocalPlaylist,
   LocalPlaylistSong,
   LocalPlaylistSyncResult,
-} from '@core/models/localPlaylist'
-import type { LogEntry } from '@core/logging'
+} from '@core/models/localPlaylist';
+import type { LogEntry } from '@core/logging';
 
 export interface SyncProgress {
-  platform: string
-  taskId: string
-  ratio: number
-  stage: 'matching' | 'adding'
+  platform: string;
+  taskId: string;
+  ratio: number;
+  stage: 'matching' | 'adding';
 }
 
 /** 自动更新状态（与主进程 updater.UpdateStatus 同构） */
@@ -45,47 +45,47 @@ export type UpdateStatus =
   | { state: 'not-available'; version: string }
   | { state: 'downloading'; percent: number }
   | { state: 'downloaded'; version: string }
-  | { state: 'error'; message: string }
+  | { state: 'error'; message: string };
 
 export interface SyncStep {
-  taskId: string
-  item: SyncItemResult
+  taskId: string;
+  item: SyncItemResult;
 }
 
 /** 主进程待确认同步会话概要（渲染进程刷新后恢复确认窗口） */
 export interface PendingConfirmInfo {
-  taskId: string
-  platform: string
-  playlistName: string
-  choices: SyncChoice[]
+  taskId: string;
+  platform: string;
+  playlistName: string;
+  choices: SyncChoice[];
 }
 
 /** 歌单数据拉取结果：缓存兜底优先（stale 表示已返回缓存、后台正在重新验证） */
 export interface PlaylistFetchResult<T> {
-  data: T
-  fromCache: boolean
-  stale?: boolean
+  data: T;
+  fromCache: boolean;
+  stale?: boolean;
 }
 
 /** 分页拉取结果：items 为当前页切片，total 为全量数量 */
 export interface PagedFetchResult<T> {
-  items: T[]
-  total: number
-  fromCache: boolean
-  stale?: boolean
+  items: T[];
+  total: number;
+  fromCache: boolean;
+  stale?: boolean;
 }
 
 /** 后台重新验证结果：渲染层据 changedIds/addedIds/removedIds 做行级更新动画 */
 export interface PlaylistRefreshEvent<T> {
-  platform: string
+  platform: string;
   /** 歌曲刷新时标识所属歌单 */
-  playlistId?: string
-  status: 'updated' | 'unchanged' | 'failed'
+  playlistId?: string;
+  status: 'updated' | 'unchanged' | 'failed';
   /** status=updated 时携带最新全量数据 */
-  data?: T
-  changedIds?: string[]
-  addedIds?: string[]
-  removedIds?: string[]
+  data?: T;
+  changedIds?: string[];
+  addedIds?: string[];
+  removedIds?: string[];
 }
 
 /**
@@ -96,8 +96,8 @@ export interface PlaylistRefreshEvent<T> {
  */
 function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   return ipcRenderer.invoke(channel, ...args).catch((e: unknown) => {
-    throw new Error(normalizeIpcError(e) || '操作失败，请稍后重试')
-  })
+    throw new Error(normalizeIpcError(e) || '操作失败，请稍后重试');
+  });
 }
 
 const api = {
@@ -105,8 +105,8 @@ const api = {
   platform: process.platform,
   /** 主进程启动快照：首帧同步取回语言/主题，避免异步 IPC 造成文案与配色闪烁 */
   initialSettings: ipcRenderer.sendSync('settings:initial') as {
-    language: string
-    theme: string
+    language: string;
+    theme: string;
   },
   getVersion: (): Promise<string> => invoke('app:get-version'),
   encrypt: (plain: string): Promise<string> => invoke('crypto:encrypt', plain),
@@ -128,33 +128,32 @@ const api = {
   },
   /** 渲染进程日志投递：主进程校验后写入统一日志管线 */
   log: (entry: LogEntry): void => {
-    ipcRenderer.send('log:write', entry)
+    ipcRenderer.send('log:write', entry);
   },
   /** 应用菜单导航请求（菜单快捷键触发，主进程广播视图切换） */
   onNavigate: (callback: (view: string) => void): (() => void) => {
-    const listener = (_event: unknown, view: string) => callback(view)
-    ipcRenderer.on('app:navigate', listener)
-    return () => ipcRenderer.removeListener('app:navigate', listener)
+    const listener = (_event: unknown, view: string) => callback(view);
+    ipcRenderer.on('app:navigate', listener);
+    return () => ipcRenderer.removeListener('app:navigate', listener);
   },
   /** 开机启动：读取系统登录项真实状态 / 应用设置 */
   getAutoLaunch: (): Promise<boolean> => invoke('app:get-auto-launch'),
-  setAutoLaunch: (enabled: boolean): Promise<void> =>
-    invoke('app:set-auto-launch', enabled),
+  setAutoLaunch: (enabled: boolean): Promise<void> => invoke('app:set-auto-launch', enabled),
 
   /** 自动更新：状态流转（与主进程 updater.UpdateStatus 保持同构） */
   updater: {
     check: (): Promise<void> => invoke('update:check'),
     openInstaller: (): Promise<void> => invoke('update:open-installer'),
     onStatus: (callback: (status: UpdateStatus) => void): (() => void) => {
-      const listener = (_event: unknown, status: UpdateStatus) => callback(status)
-      ipcRenderer.on('update:status', listener)
-      return () => ipcRenderer.removeListener('update:status', listener)
+      const listener = (_event: unknown, status: UpdateStatus) => callback(status);
+      ipcRenderer.on('update:status', listener);
+      return () => ipcRenderer.removeListener('update:status', listener);
     },
     /** 菜单「检查更新」触发（导航到设置页后由设置页响应） */
     onCheckRequested: (callback: () => void): (() => void) => {
-      const listener = () => callback()
-      ipcRenderer.on('update:check-requested', listener)
-      return () => ipcRenderer.removeListener('update:check-requested', listener)
+      const listener = () => callback();
+      ipcRenderer.on('update:check-requested', listener);
+      return () => ipcRenderer.removeListener('update:check-requested', listener);
     },
   },
 
@@ -175,9 +174,15 @@ const api = {
       invoke('platform:sms-login', platform, phone, code),
     loginStatus: (platform: string): Promise<PlatformAccount | null> =>
       invoke('platform:login-status', platform),
+    /** 是否存有凭证（不校验有效性）：区分「从未登录」与「曾登录但凭证失效」 */
+    hasCredential: (platform: string): Promise<boolean> =>
+      invoke('platform:has-credential', platform),
     logout: (platform: string): Promise<void> => invoke('platform:logout', platform),
     /** 歌单列表（force=true 手动强制刷新，受限流阈值约束） */
-    userPlaylists: (platform: string, force?: boolean): Promise<PlaylistFetchResult<PlatformPlaylist[]>> =>
+    userPlaylists: (
+      platform: string,
+      force?: boolean,
+    ): Promise<PlaylistFetchResult<PlatformPlaylist[]>> =>
       invoke('platform:user-playlists', platform, force === true),
     /** 歌单列表分页（滚动加载：offset 从 0 起，limit ≤200；force 强制重新验证，silent 限流时静默） */
     userPlaylistsPage: (
@@ -225,18 +230,18 @@ const api = {
       callback: (event: PlaylistRefreshEvent<PlatformPlaylist[]>) => void,
     ): (() => void) => {
       const listener = (_event: unknown, event: PlaylistRefreshEvent<PlatformPlaylist[]>) =>
-        callback(event)
-      ipcRenderer.on('playlist:list-refreshed', listener)
-      return () => ipcRenderer.removeListener('playlist:list-refreshed', listener)
+        callback(event);
+      ipcRenderer.on('playlist:list-refreshed', listener);
+      return () => ipcRenderer.removeListener('playlist:list-refreshed', listener);
     },
     /** 歌单歌曲后台重新验证完成（按 platform + playlistId 过滤） */
     onSongsRefreshed: (
       callback: (event: PlaylistRefreshEvent<PlatformSong[]>) => void,
     ): (() => void) => {
       const listener = (_event: unknown, event: PlaylistRefreshEvent<PlatformSong[]>) =>
-        callback(event)
-      ipcRenderer.on('playlist:songs-refreshed', listener)
-      return () => ipcRenderer.removeListener('playlist:songs-refreshed', listener)
+        callback(event);
+      ipcRenderer.on('playlist:songs-refreshed', listener);
+      return () => ipcRenderer.removeListener('playlist:songs-refreshed', listener);
     },
     /** 平台歌曲搜索（limit 单页条数；page 从 1 起，滚动分页加载下一页） */
     searchSongs: (
@@ -244,8 +249,7 @@ const api = {
       keyword: string,
       limit?: number,
       page?: number,
-    ): Promise<PlatformSong[]> =>
-      invoke('platform:search-songs', platform, keyword, limit, page),
+    ): Promise<PlatformSong[]> => invoke('platform:search-songs', platform, keyword, limit, page),
     renamePlaylist: (platform: string, playlistId: string, name: string): Promise<void> =>
       invoke('platform:playlist-rename', platform, playlistId, name),
     createPlaylist: (platform: string, name: string): Promise<string> =>
@@ -261,78 +265,65 @@ const api = {
     ): Promise<void> => invoke('platform:playlist-remove-songs', platform, playlistId, songIds),
     syncPlaylist: (
       platform: string,
-      taskId: string,
-      queries: MatchQuery[],
-      playlistName: string,
-      autoNameDate?: string,
-      batchSize?: number,
-      /** 重新执行时复用上次已匹配结果（dupKey -> songId），命中后跳过搜索 */
-      reuseMatches?: Array<{ key: string; songId: string; matchedSong?: SyncMatchedResource }>,
-      /** 来源本地歌单 id：同步建单成功后登记反向关联（本地列表点亮平台 logo） */
-      sourceLocalPlaylistId?: string,
+      req: {
+        taskId: string;
+        queries: MatchQuery[];
+        playlistName: string;
+        autoNameDate?: string;
+        batchSize?: number;
+        /** 重新执行时复用上次已匹配结果（dupKey -> songId），命中后跳过搜索 */
+        reuseMatches?: Array<{ key: string; songId: string; matchedSong?: SyncMatchedResource }>;
+        /** 来源本地歌单 id：同步建单成功后登记反向关联（本地列表点亮平台 logo） */
+        sourceLocalPlaylistId?: string;
+      },
     ): Promise<{ taskId: string; report: SyncReport }> =>
-      invoke('platform:sync-playlist', platform, {
-        taskId,
-        queries,
-        playlistName,
-        autoNameDate,
-        batchSize,
-        reuseMatches,
-        sourceLocalPlaylistId,
-      }),
+      invoke('platform:sync-playlist', platform, req),
     confirmSync: (
       platform: string,
       taskId: string,
       selections: SyncSelection[],
-    ): Promise<SyncReport> =>
-      invoke('platform:confirm-sync', platform, taskId, selections),
-    cancelSync: (taskId: string): Promise<void> =>
-      invoke('platform:cancel-sync', taskId),
+    ): Promise<SyncReport> => invoke('platform:confirm-sync', platform, taskId, selections),
+    cancelSync: (taskId: string): Promise<void> => invoke('platform:cancel-sync', taskId),
     /** 查询主进程当前待确认的同步会话（刷新后恢复确认窗口用） */
-    listPendingConfirms: (): Promise<PendingConfirmInfo[]> =>
-      invoke('platform:pending-confirm'),
+    listPendingConfirms: (): Promise<PendingConfirmInfo[]> => invoke('platform:pending-confirm'),
     /** 停止运行中的同步任务（已完成部分保留） */
-    stopSync: (taskId: string): Promise<void> =>
-      invoke('platform:stop-sync', taskId),
+    stopSync: (taskId: string): Promise<void> => invoke('platform:stop-sync', taskId),
     /** 请求跳过当前正在处理的歌曲，从下一首继续 */
-    skipSync: (taskId: string): Promise<void> =>
-      invoke('platform:skip-sync', taskId),
+    skipSync: (taskId: string): Promise<void> => invoke('platform:skip-sync', taskId),
     onSyncProgress: (callback: (progress: SyncProgress) => void): (() => void) => {
-      const listener = (_event: unknown, progress: SyncProgress) => callback(progress)
-      ipcRenderer.on('sync:progress', listener)
-      return () => ipcRenderer.removeListener('sync:progress', listener)
+      const listener = (_event: unknown, progress: SyncProgress) => callback(progress);
+      ipcRenderer.on('sync:progress', listener);
+      return () => ipcRenderer.removeListener('sync:progress', listener);
     },
     /** 逐首处理明细（任务详情清单实时更新） */
     onSyncStep: (callback: (step: SyncStep) => void): (() => void) => {
-      const listener = (_event: unknown, step: SyncStep) => callback(step)
-      ipcRenderer.on('sync:step', listener)
-      return () => ipcRenderer.removeListener('sync:step', listener)
+      const listener = (_event: unknown, step: SyncStep) => callback(step);
+      ipcRenderer.on('sync:step', listener);
+      return () => ipcRenderer.removeListener('sync:step', listener);
     },
     /** 账号状态变化（凭证保活续期/失效清除）时由主进程广播，渲染层重新查询该平台 */
     onAccountsChanged: (callback: (platform: string) => void): (() => void) => {
-      const listener = (_event: unknown, platform: string) => callback(platform)
-      ipcRenderer.on('accounts:changed', listener)
-      return () => ipcRenderer.removeListener('accounts:changed', listener)
+      const listener = (_event: unknown, platform: string) => callback(platform);
+      ipcRenderer.on('accounts:changed', listener);
+      return () => ipcRenderer.removeListener('accounts:changed', listener);
     },
   },
 
   syncHistory: {
     list: (): Promise<SyncTaskRecord[]> => invoke('sync-history:list'),
-    upsert: (task: SyncTaskRecord): Promise<void> =>
-      invoke('sync-history:upsert', task),
+    upsert: (task: SyncTaskRecord): Promise<void> => invoke('sync-history:upsert', task),
     remove: (id: string): Promise<void> => invoke('sync-history:remove', id),
     clear: (): Promise<void> => invoke('sync-history:clear'),
     /** 主进程执行中定期落库后广播任务快照（含恢复执行），渲染层据此实时刷新界面 */
     onTaskUpdated: (callback: (task: SyncTaskRecord) => void): (() => void) => {
-      const listener = (_event: unknown, task: SyncTaskRecord) => callback(task)
-      ipcRenderer.on('sync-history:task-updated', listener)
-      return () => ipcRenderer.removeListener('sync-history:task-updated', listener)
+      const listener = (_event: unknown, task: SyncTaskRecord) => callback(task);
+      ipcRenderer.on('sync-history:task-updated', listener);
+      return () => ipcRenderer.removeListener('sync-history:task-updated', listener);
     },
   },
 
   settings: {
-    getAll: (): Promise<Record<string, string | number | boolean>> =>
-      invoke('settings:get-all'),
+    getAll: (): Promise<Record<string, string | number | boolean>> => invoke('settings:get-all'),
     get: (key: string, fallback: string | number | boolean): Promise<string | number | boolean> =>
       invoke('settings:get', key, fallback),
     set: (key: string, value: string | number | boolean): Promise<void> =>
@@ -369,26 +360,24 @@ const api = {
     create: (
       name: string,
       songs: Array<{
-        title: string
-        artist: string
-        album?: string
-        durationMs?: number
-        coverUrl?: string
+        title: string;
+        artist: string;
+        album?: string;
+        durationMs?: number;
+        coverUrl?: string;
       }>,
     ): Promise<LocalPlaylist | null> => invoke('local-playlist:create', name, songs),
-    rename: (id: string, name: string): Promise<void> =>
-      invoke('local-playlist:rename', id, name),
+    rename: (id: string, name: string): Promise<void> => invoke('local-playlist:rename', id, name),
     delete: (id: string): Promise<void> => invoke('local-playlist:delete', id),
-    songs: (id: string): Promise<LocalPlaylistSong[]> =>
-      invoke('local-playlist:songs', id),
+    songs: (id: string): Promise<LocalPlaylistSong[]> => invoke('local-playlist:songs', id),
     addSongs: (
       id: string,
       songs: Array<{
-        title: string
-        artist: string
-        album?: string
-        durationMs?: number
-        coverUrl?: string
+        title: string;
+        artist: string;
+        album?: string;
+        durationMs?: number;
+        coverUrl?: string;
       }>,
     ): Promise<void> => invoke('local-playlist:add-songs', id, songs),
     removeSongs: (id: string, positions: number[]): Promise<void> =>
@@ -408,13 +397,13 @@ const api = {
       invoke('local-playlist:import-platform', platform, playlist, targetId),
     /** 主进程写入本地歌单后广播，渲染层据此刷新列表 */
     onChanged: (callback: () => void): (() => void) => {
-      const listener = () => callback()
-      ipcRenderer.on('local-playlist:changed', listener)
-      return () => ipcRenderer.removeListener('local-playlist:changed', listener)
+      const listener = () => callback();
+      ipcRenderer.on('local-playlist:changed', listener);
+      return () => ipcRenderer.removeListener('local-playlist:changed', listener);
     },
   },
-}
+};
 
-contextBridge.exposeInMainWorld('electronAPI', api)
+contextBridge.exposeInMainWorld('electronAPI', api);
 
-export type ElectronAPI = typeof api
+export type ElectronAPI = typeof api;

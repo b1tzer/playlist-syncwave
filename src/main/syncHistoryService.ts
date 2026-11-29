@@ -1,9 +1,9 @@
-import { getDatabase } from './appDatabase'
-import { activeSyncTaskIds } from './syncPipeline'
-import type { SyncTaskRecord } from '@core/models/sync'
+import { getDatabase } from './appDatabase';
+import { activeSyncTaskIds } from './syncPipeline';
+import type { SyncTaskRecord } from '@core/models/sync';
 
 export function upsertSyncTask(task: SyncTaskRecord): void {
-  getDatabase().syncHistory.upsertTask(task)
+  getDatabase().syncHistory.upsertTask(task);
 }
 
 /**
@@ -12,17 +12,17 @@ export function upsertSyncTask(task: SyncTaskRecord): void {
  * 避免同步历史出现永不结束的「进行中」。
  */
 export function reconcileStaleRunningTasks(): number {
-  return getDatabase().syncHistory.finalizeStaleRunning(activeSyncTaskIds())
+  return getDatabase().syncHistory.finalizeStaleRunning(activeSyncTaskIds());
 }
 
 export function listSyncTasks(): SyncTaskRecord[] {
-  return getDatabase().syncHistory.listTasks()
+  return getDatabase().syncHistory.listTasks();
 }
 
 export function removeSyncTask(id: string): void {
-  getDatabase().syncHistory.removeTask(id)
+  getDatabase().syncHistory.removeTask(id);
 }
 
 export function clearSyncTasks(): void {
-  getDatabase().syncHistory.clearTasks()
+  getDatabase().syncHistory.clearTasks();
 }

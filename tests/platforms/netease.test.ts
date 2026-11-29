@@ -1,20 +1,20 @@
-import { afterEach, describe, it, expect, vi } from 'vitest'
-import { setDefaultTransports, type LogEntry, type LogTransport } from '@core/logging'
-import { NeteaseAdapter, type NcmApi } from '../../src/platforms/netease'
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { setDefaultTransports, type LogEntry, type LogTransport } from '@core/logging';
+import { NeteaseAdapter, type NcmApi } from '../../src/platforms/netease';
 
 /** 收集日志的内存传输 */
 class MemoryTransport implements LogTransport {
-  readonly name = 'memory'
-  entries: LogEntry[] = []
+  readonly name = 'memory';
+  entries: LogEntry[] = [];
   write(entry: LogEntry): void {
-    this.entries.push(entry)
+    this.entries.push(entry);
   }
 }
 
 afterEach(() => {
-  vi.unstubAllEnvs()
-  setDefaultTransports([])
-})
+  vi.unstubAllEnvs();
+  setDefaultTransports([]);
+});
 
 function makeApi(overrides: Partial<NcmApi> = {}): NcmApi {
   return {
@@ -32,15 +32,15 @@ function makeApi(overrides: Partial<NcmApi> = {}): NcmApi {
     playlist_create: async () => ({ body: { playlist: { id: 1 } } }),
     playlist_tracks: async () => ({ body: { code: 200 } }),
     ...overrides,
-  }
+  };
 }
 
 describe('NeteaseAdapter — 映射契约', () => {
   it('二维码登录：key 与图片正确映射', async () => {
-    const adapter = new NeteaseAdapter(makeApi())
-    const ticket = await adapter.createQrLogin()
-    expect(ticket).toEqual({ key: 'key-1', qrBase64: 'data:image/png;base64,AAAA' })
-  })
+    const adapter = new NeteaseAdapter(makeApi());
+    const ticket = await adapter.createQrLogin();
+    expect(ticket).toEqual({ key: 'key-1', qrBase64: 'data:image/png;base64,AAAA' });
+  });
 
   it('二维码轮询：801→waiting、802→scanned、800→expired、803→success+cookie', async () => {
     for (const [code, status] of [
@@ -48,39 +48,44 @@ describe('NeteaseAdapter — 映射契约', () => {
       [802, 'scanned'],
       [800, 'expired'],
     ] as const) {
-      const api = makeApi({ login_qr_check: async () => ({ body: { code } }) })
-      expect(await new NeteaseAdapter(api).checkQrLogin('key-1')).toEqual({ status })
+      const api = makeApi({ login_qr_check: async () => ({ body: { code } }) });
+      expect(await new NeteaseAdapter(api).checkQrLogin('key-1')).toEqual({ status });
     }
     const api = makeApi({
       login_qr_check: async () => ({ body: { code: 803, cookie: 'MUSIC_U=abc' } }),
-    })
+    });
     expect(await new NeteaseAdapter(api).checkQrLogin('key-1')).toEqual({
       status: 'success',
       cookie: 'MUSIC_U=abc',
-    })
-  })
+    });
+  });
 
   it('账号信息映射；无 userId 返回 null', async () => {
-    const ok = await new NeteaseAdapter(makeApi()).getLoginStatus('MUSIC_U=abc')
-    expect(ok).toEqual({ platform: 'netease', userId: '12345', nickname: '测试' })
+    const ok = await new NeteaseAdapter(makeApi()).getLoginStatus('MUSIC_U=abc');
+    expect(ok).toEqual({ platform: 'netease', userId: '12345', nickname: '测试' });
 
     const none = await new NeteaseAdapter(
       makeApi({ login_status: async () => ({ body: { data: {} } }) }),
-    ).getLoginStatus('bad')
-    expect(none).toBeNull()
-  })
+    ).getLoginStatus('bad');
+    expect(none).toBeNull();
+  });
 
   it('歌单列表映射：id/name/songCount；http 封面强制升级 https', async () => {
     const api = makeApi({
       user_playlist: async () => ({
         body: {
           playlist: [
-            { id: 1, name: '我的收藏', trackCount: 42, coverImgUrl: 'http://p1.music.126.net/a.jpg' },
+            {
+              id: 1,
+              name: '我的收藏',
+              trackCount: 42,
+              coverImgUrl: 'http://p1.music.126.net/a.jpg',
+            },
           ],
         },
       }),
-    })
-    const list = await new NeteaseAdapter(api).getUserPlaylists('c', '1')
+    });
+    const list = await new NeteaseAdapter(api).getUserPlaylists('c', '1');
     expect(list).toEqual([
       {
         id: '1',
@@ -90,8 +95,8 @@ describe('NeteaseAdapter — 映射契约', () => {
         webUrl: 'https://music.163.com/#/playlist?id=1',
         appUrl: 'orpheus://playlist/1',
       },
-    ])
-  })
+    ]);
+  });
 
   it('歌单列表：过滤「我喜欢的音乐」（specialType=5）', async () => {
     const api = makeApi({
@@ -103,11 +108,11 @@ describe('NeteaseAdapter — 映射契约', () => {
           ],
         },
       }),
-    })
-    const list = await new NeteaseAdapter(api).getUserPlaylists('c', '1')
-    expect(list).toHaveLength(1)
-    expect(list[0].id).toBe('1')
-  })
+    });
+    const list = await new NeteaseAdapter(api).getUserPlaylists('c', '1');
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe('1');
+  });
 
   it('歌单列表：过滤收藏的他人歌单（subscribed=true）', async () => {
     const api = makeApi({
@@ -121,54 +126,54 @@ describe('NeteaseAdapter — 映射契约', () => {
           ],
         },
       }),
-    })
-    const list = await new NeteaseAdapter(api).getUserPlaylists('c', '1')
-    expect(list.map((p) => p.id)).toEqual(['1', '3'])
-  })
+    });
+    const list = await new NeteaseAdapter(api).getUserPlaylists('c', '1');
+    expect(list.map((p) => p.id)).toEqual(['1', '3']);
+  });
 
   it('接口失败落 error 日志：开发模式含出入参，cookie 脱敏', async () => {
-    vi.stubEnv('NODE_ENV', 'development')
-    const memory = new MemoryTransport()
-    setDefaultTransports([memory])
+    vi.stubEnv('NODE_ENV', 'development');
+    const memory = new MemoryTransport();
+    setDefaultTransports([memory]);
 
     const api = makeApi({
       login_status: async () => {
-        throw { status: 502, body: { code: 502, message: '服务不可用' } }
+        throw { status: 502, body: { code: 502, message: '服务不可用' } };
       },
-    })
-    await expect(new NeteaseAdapter(api).getLoginStatus('MUSIC_U=secret')).rejects.toThrow()
+    });
+    await expect(new NeteaseAdapter(api).getLoginStatus('MUSIC_U=secret')).rejects.toThrow();
 
-    const entry = memory.entries.find((e) => e.event === 'http.call' && e.level === 'error')
-    expect(entry).toBeDefined()
-    expect(entry!.module).toBe('platform.netease')
-    expect(entry!.context).toMatchObject({ method: 'ncm', url: 'login_status' })
+    const entry = memory.entries.find((e) => e.event === 'http.call' && e.level === 'error');
+    expect(entry).toBeDefined();
+    expect(entry!.module).toBe('platform.netease');
+    expect(entry!.context).toMatchObject({ method: 'ncm', url: 'login_status' });
 
     const requestBody = JSON.parse(entry!.context!.requestBody as string) as Record<
       string,
       unknown
-    >
-    expect(requestBody.cookie).not.toContain('MUSIC_U=secret')
+    >;
+    expect(requestBody.cookie).not.toContain('MUSIC_U=secret');
 
     const responseBody = JSON.parse(entry!.context!.responseBody as string) as Record<
       string,
       unknown
-    >
-    expect((responseBody.body as Record<string, unknown>).code).toBe(502)
-  })
+    >;
+    expect((responseBody.body as Record<string, unknown>).code).toBe(502);
+  });
 
   it('搜索风控（405）→ 抛可重试且带限流标记的 SearchError', async () => {
     const api = makeApi({
       cloudsearch: async () => {
-        const e = { status: 405, body: { code: 405, message: '操作频繁，请稍候再试' } }
-        throw e
+        const e = { status: 405, body: { code: 405, message: '操作频繁，请稍候再试' } };
+        throw e;
       },
-    })
+    });
     await expect(new NeteaseAdapter(api).searchSongs('c', '晴天')).rejects.toMatchObject({
       message: '操作频繁，请稍候再试',
       retryable: true,
       rateLimited: true,
-    })
-  })
+    });
+  });
 
   it('歌单歌曲映射：歌手 id 为 0 的上游脏数据不进入 singerIds（点击回退名字搜索）', async () => {
     const api = makeApi({
@@ -187,12 +192,12 @@ describe('NeteaseAdapter — 映射契约', () => {
           },
         },
       }),
-    })
-    const songs = await new NeteaseAdapter(api).getPlaylistSongs('c', '1')
-    expect(songs[0].artist).toBe('RyaVocal')
-    expect(songs[0].identifiers?.singerIds).toBeUndefined()
-    expect(songs[0].identifiers).toBeUndefined()
-  })
+    });
+    const songs = await new NeteaseAdapter(api).getPlaylistSongs('c', '1');
+    expect(songs[0].artist).toBe('RyaVocal');
+    expect(songs[0].identifiers?.singerIds).toBeUndefined();
+    expect(songs[0].identifiers).toBeUndefined();
+  });
 
   it('歌单歌曲映射：多歌手拼接、时长毫秒', async () => {
     const api = makeApi({
@@ -211,8 +216,8 @@ describe('NeteaseAdapter — 映射契约', () => {
           },
         },
       }),
-    })
-    const songs = await new NeteaseAdapter(api).getPlaylistSongs('c', '1')
+    });
+    const songs = await new NeteaseAdapter(api).getPlaylistSongs('c', '1');
     expect(songs).toEqual([
       {
         id: '7',
@@ -221,29 +226,29 @@ describe('NeteaseAdapter — 映射契约', () => {
         album: '依然范特西',
         durationMs: 269000,
       },
-    ])
-  })
+    ]);
+  });
 
   it('搜索映射与 limit/offset 透传（offset 按页码换算）', async () => {
-    const fn = vi.fn(async () => ({ body: { result: { songs: [] } } }))
-    const adapter = new NeteaseAdapter(makeApi({ cloudsearch: fn }))
-    await adapter.searchSongs('c', '晴天', 10)
+    const fn = vi.fn(async () => ({ body: { result: { songs: [] } } }));
+    const adapter = new NeteaseAdapter(makeApi({ cloudsearch: fn }));
+    await adapter.searchSongs('c', '晴天', 10);
     expect(fn).toHaveBeenCalledWith({
       keywords: '晴天',
       type: 1,
       limit: 10,
       offset: 0,
       cookie: 'c',
-    })
-    await adapter.searchSongs('c', '晴天', 10, 3)
+    });
+    await adapter.searchSongs('c', '晴天', 10, 3);
     expect(fn).toHaveBeenLastCalledWith({
       keywords: '晴天',
       type: 1,
       limit: 10,
       offset: 20,
       cookie: 'c',
-    })
-  })
+    });
+  });
 
   it('搜索映射：提取专辑与封面 URL', async () => {
     const api = makeApi({
@@ -262,8 +267,8 @@ describe('NeteaseAdapter — 映射契约', () => {
           },
         },
       }),
-    })
-    const songs = await new NeteaseAdapter(api).searchSongs('c', 'Golden')
+    });
+    const songs = await new NeteaseAdapter(api).searchSongs('c', 'Golden');
     expect(songs[0]).toMatchObject({
       id: '3',
       title: 'Golden',
@@ -271,81 +276,81 @@ describe('NeteaseAdapter — 映射契约', () => {
       album: 'Wong Notes',
       coverUrl: 'https://example.com/cover.jpg',
       durationMs: 210000,
-    })
-  })
+    });
+  });
 
   it('空响应不抛异常，返回空数组', async () => {
-    const adapter = new NeteaseAdapter(makeApi())
-    expect(await adapter.getUserPlaylists('c', '1')).toEqual([])
-    expect(await adapter.getPlaylistSongs('c', '1')).toEqual([])
-    expect(await adapter.searchSongs('c', 'x')).toEqual([])
-  })
+    const adapter = new NeteaseAdapter(makeApi());
+    expect(await adapter.getUserPlaylists('c', '1')).toEqual([]);
+    expect(await adapter.getPlaylistSongs('c', '1')).toEqual([]);
+    expect(await adapter.searchSongs('c', 'x')).toEqual([]);
+  });
 
   it('创建歌单：返回新歌单 ID', async () => {
     const api = makeApi({
       playlist_create: async () => ({ body: { playlist: { id: 99 } } }),
-    })
-    expect(await new NeteaseAdapter(api).createPlaylist('c', '新歌单')).toBe('99')
-  })
+    });
+    expect(await new NeteaseAdapter(api).createPlaylist('c', '新歌单')).toBe('99');
+  });
 
   it('创建歌单失败：抛出异常', async () => {
-    const api = makeApi({ playlist_create: async () => ({ body: {} }) })
-    await expect(new NeteaseAdapter(api).createPlaylist('c', 'x')).rejects.toThrow()
-  })
+    const api = makeApi({ playlist_create: async () => ({ body: {} }) });
+    await expect(new NeteaseAdapter(api).createPlaylist('c', 'x')).rejects.toThrow();
+  });
 
   it('添加歌曲：ids 逗号拼接透传', async () => {
-    const fn = vi.fn(async () => ({ body: { code: 200 } }))
-    const api = makeApi({ playlist_tracks: fn })
-    await new NeteaseAdapter(api).addSongsToPlaylist('c', '99', ['1', '2', '3'])
-    expect(fn).toHaveBeenCalledWith({ op: 'add', pid: '99', tracks: '1,2,3', cookie: 'c' })
-  })
+    const fn = vi.fn(async () => ({ body: { code: 200 } }));
+    const api = makeApi({ playlist_tracks: fn });
+    await new NeteaseAdapter(api).addSongsToPlaylist('c', '99', ['1', '2', '3']);
+    expect(fn).toHaveBeenCalledWith({ op: 'add', pid: '99', tracks: '1,2,3', cookie: 'c' });
+  });
 
   it('添加歌曲：NCM 对象异常转为带真实原因的 Error', async () => {
     const api = makeApi({
       playlist_tracks: async () => {
-        throw { body: { code: 405, message: '操作频繁，请稍后重试' } }
+        throw { body: { code: 405, message: '操作频繁，请稍后重试' } };
       },
-    })
+    });
     await expect(new NeteaseAdapter(api).addSongsToPlaylist('c', '99', ['1'])).rejects.toThrow(
       '网易云接口错误 code=405：操作频繁，请稍后重试',
-    )
-  })
+    );
+  });
 
   it('添加歌曲：code 非 200 抛异常，空列表跳过', async () => {
     const bad = new NeteaseAdapter(
       makeApi({ playlist_tracks: async () => ({ body: { code: 502 } }) }),
-    )
-    await expect(bad.addSongsToPlaylist('c', '99', ['1'])).rejects.toThrow()
+    );
+    await expect(bad.addSongsToPlaylist('c', '99', ['1'])).rejects.toThrow();
 
-    const fn = vi.fn()
-    const api = makeApi({ playlist_tracks: fn })
-    await new NeteaseAdapter(api).addSongsToPlaylist('c', '99', [])
-    expect(fn).not.toHaveBeenCalled()
-  })
+    const fn = vi.fn();
+    const api = makeApi({ playlist_tracks: fn });
+    await new NeteaseAdapter(api).addSongsToPlaylist('c', '99', []);
+    expect(fn).not.toHaveBeenCalled();
+  });
 
   it('重命名歌单：透传歌单 id 与新名称', async () => {
-    const fn = vi.fn(async () => ({ body: { code: 200 } }))
-    const api = makeApi({ playlist_name_update: fn })
-    await new NeteaseAdapter(api).renamePlaylist('c', '99', '新名字')
-    expect(fn).toHaveBeenCalledWith({ id: '99', name: '新名字', cookie: 'c' })
-  })
+    const fn = vi.fn(async () => ({ body: { code: 200 } }));
+    const api = makeApi({ playlist_name_update: fn });
+    await new NeteaseAdapter(api).renamePlaylist('c', '99', '新名字');
+    expect(fn).toHaveBeenCalledWith({ id: '99', name: '新名字', cookie: 'c' });
+  });
 
   it('删除歌单：透传歌单 id', async () => {
-    const fn = vi.fn(async () => ({ body: { code: 200 } }))
-    const api = makeApi({ playlist_delete: fn })
-    await new NeteaseAdapter(api).deletePlaylist('c', '99')
-    expect(fn).toHaveBeenCalledWith({ id: '99', cookie: 'c' })
-  })
+    const fn = vi.fn(async () => ({ body: { code: 200 } }));
+    const api = makeApi({ playlist_delete: fn });
+    await new NeteaseAdapter(api).deletePlaylist('c', '99');
+    expect(fn).toHaveBeenCalledWith({ id: '99', cookie: 'c' });
+  });
 
   it('移除歌曲：tracks 逗号拼接透传，空列表跳过', async () => {
-    const fn = vi.fn(async () => ({ body: { code: 200 } }))
-    const api = makeApi({ playlist_tracks: fn })
-    await new NeteaseAdapter(api).removeSongsFromPlaylist('c', '99', ['1', '2', '3'])
-    expect(fn).toHaveBeenCalledWith({ op: 'del', pid: '99', tracks: '1,2,3', cookie: 'c' })
+    const fn = vi.fn(async () => ({ body: { code: 200 } }));
+    const api = makeApi({ playlist_tracks: fn });
+    await new NeteaseAdapter(api).removeSongsFromPlaylist('c', '99', ['1', '2', '3']);
+    expect(fn).toHaveBeenCalledWith({ op: 'del', pid: '99', tracks: '1,2,3', cookie: 'c' });
 
-    const fn2 = vi.fn()
-    const api2 = makeApi({ playlist_tracks: fn2 })
-    await new NeteaseAdapter(api2).removeSongsFromPlaylist('c', '99', [])
-    expect(fn2).not.toHaveBeenCalled()
-  })
-})
+    const fn2 = vi.fn();
+    const api2 = makeApi({ playlist_tracks: fn2 });
+    await new NeteaseAdapter(api2).removeSongsFromPlaylist('c', '99', []);
+    expect(fn2).not.toHaveBeenCalled();
+  });
+});

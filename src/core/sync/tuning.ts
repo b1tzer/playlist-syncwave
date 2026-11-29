@@ -7,27 +7,27 @@
 
 export interface SyncTuning {
   /** 匹配阈值（0~1，分数达到阈值才自动匹配） */
-  threshold: number
+  threshold: number;
   /** 可重试错误（限流/超时）的最大重试次数 */
-  searchRetries: number
+  searchRetries: number;
   /** 相邻两次搜索的最小间隔（ms） */
-  searchIntervalMs: number
+  searchIntervalMs: number;
 }
 
 export const SYNC_TUNING_DEFAULTS: Readonly<SyncTuning> = {
   threshold: 0.6,
   searchRetries: 2,
   searchIntervalMs: 500,
-}
+};
 
 /** 设置页允许的取值范围（越界回退默认值，见 settingsService.syncTuning） */
 export const SYNC_TUNING_RANGE: Readonly<{
-  [K in keyof SyncTuning]: { min: number; max: number }
+  [K in keyof SyncTuning]: { min: number; max: number };
 }> = {
   threshold: { min: 0.4, max: 0.9 },
   searchRetries: { min: 0, max: 5 },
   searchIntervalMs: { min: 300, max: 3000 },
-}
+};
 
 /** 匹配阈值语义预设：用户选语义档位，内部映射为数值 */
 export const THRESHOLD_PRESETS = {
@@ -37,6 +37,6 @@ export const THRESHOLD_PRESETS = {
   balanced: SYNC_TUNING_DEFAULTS.threshold,
   /** 严格：宁缺毋滥 */
   strict: 0.75,
-} as const
+} as const;
 
-export type ThresholdPreset = keyof typeof THRESHOLD_PRESETS
+export type ThresholdPreset = keyof typeof THRESHOLD_PRESETS;

@@ -1,36 +1,36 @@
-import type { SyncTaskRecord, SyncTaskStatus } from '@core/models/sync'
-import { firstFailureReason } from './taskStats'
+import type { SyncTaskRecord, SyncTaskStatus } from '@core/models/sync';
+import { firstFailureReason } from './taskStats';
 
 /** 右上角任务中心：运行中条目 */
 export interface TaskCenterRunningItem {
-  id: string
-  name: string
-  targetPlatform: string
-  progress: number
-  total: number
+  id: string;
+  name: string;
+  targetPlatform: string;
+  progress: number;
+  total: number;
 }
 
 /** 右上角任务中心：新结束的任务（需弹出结果通知） */
 export interface TaskCenterFinishedItem {
-  id: string
-  name: string
-  targetPlatform: string
-  status: SyncTaskStatus
-  reason: string | null
+  id: string;
+  name: string;
+  targetPlatform: string;
+  status: SyncTaskStatus;
+  reason: string | null;
 }
 
 export interface TaskCenterDerived {
-  running: TaskCenterRunningItem[]
-  finished: TaskCenterFinishedItem[]
+  running: TaskCenterRunningItem[];
+  finished: TaskCenterFinishedItem[];
   /** 更新后的已见任务集合 */
-  seen: Set<string>
+  seen: Set<string>;
   /** 更新后的「正在观察运行状态」任务集合 */
-  active: Set<string>
+  active: Set<string>;
   /** 是否已完成初始恢复（首屏任务批量归入历史，不弹结果通知） */
-  initialized: boolean
+  initialized: boolean;
 }
 
-const TERMINAL_STATUSES: SyncTaskStatus[] = ['done', 'failed', 'stopped', 'interrupted']
+const TERMINAL_STATUSES: SyncTaskStatus[] = ['done', 'failed', 'stopped', 'interrupted'];
 
 /**
  * 右上角任务中心的状态派生（纯函数，便于测试）：
@@ -47,29 +47,29 @@ export function deriveTaskCenterState(
   dismissed: ReadonlySet<string>,
   initialized: boolean,
 ): TaskCenterDerived {
-  const nextSeen = new Set(seen)
-  const nextActive = new Set<string>()
-  const running: TaskCenterRunningItem[] = []
-  const finished: TaskCenterFinishedItem[] = []
+  const nextSeen = new Set(seen);
+  const nextActive = new Set<string>();
+  const running: TaskCenterRunningItem[] = [];
+  const finished: TaskCenterFinishedItem[] = [];
 
   // 初始恢复：应用启动后的首批任务整体视为历史（含恢复执行的 running 任务）。
   // 首帧任务列表仍为空时不推进初始化：等恢复批次到达再整体归入历史，
   // 否则历史终态任务会被当成「新任务」弹通知轰炸。
   if (!initialized) {
     if (tasks.length === 0) {
-      return { running, finished, seen: nextSeen, active: nextActive, initialized: false }
+      return { running, finished, seen: nextSeen, active: nextActive, initialized: false };
     }
     for (const task of tasks) {
-      nextSeen.add(task.id)
+      nextSeen.add(task.id);
       if (task.status === 'running') {
-        nextActive.add(task.id)
+        nextActive.add(task.id);
         running.push({
           id: task.id,
           name: task.name,
           targetPlatform: task.targetPlatform,
           progress: task.progress,
           total: task.total,
-        })
+        });
       }
     }
     return {
@@ -78,26 +78,26 @@ export function deriveTaskCenterState(
       seen: nextSeen,
       active: nextActive,
       initialized: true,
-    }
+    };
   }
 
   for (const task of tasks) {
-    const isNew = !nextSeen.has(task.id)
-    nextSeen.add(task.id)
+    const isNew = !nextSeen.has(task.id);
+    nextSeen.add(task.id);
     if (task.status === 'running') {
-      nextActive.add(task.id)
+      nextActive.add(task.id);
       running.push({
         id: task.id,
         name: task.name,
         targetPlatform: task.targetPlatform,
         progress: task.progress,
         total: task.total,
-      })
-      continue
+      });
+      continue;
     }
     // 终态：仅「本次会话新出现」或「此前正在运行」的任务产生结束通知
-    const wasRunning = active.has(task.id)
-    if (!TERMINAL_STATUSES.includes(task.status)) continue
+    const wasRunning = active.has(task.id);
+    if (!TERMINAL_STATUSES.includes(task.status)) continue;
     if (isNew || wasRunning) {
       if (!dismissed.has(task.id)) {
         finished.push({
@@ -106,7 +106,7 @@ export function deriveTaskCenterState(
           targetPlatform: task.targetPlatform,
           status: task.status,
           reason: firstFailureReason(task),
-        })
+        });
       }
     }
   }
@@ -116,5 +116,5 @@ export function deriveTaskCenterState(
     seen: nextSeen,
     active: nextActive,
     initialized: true,
-  }
+  };
 }
