@@ -5,6 +5,9 @@ import type { SyncTaskRecord } from '@core/models/sync'
 import type { MatchQuery } from '@core/models/match'
 import SyncHistory from '../../src/renderer/src/components/SyncHistory'
 import { I18nProvider } from '../../src/renderer/src/i18n'
+import { useAppStore } from '../../src/renderer/src/stores/appStore'
+import { installMockElectronAPI } from './helpers/mockElectronAPI'
+import { resetStores } from './helpers/resetStores'
 
 const q = (title: string): MatchQuery => ({ title, artist: '某人' })
 
@@ -41,30 +44,19 @@ const platforms = [
   },
 ]
 
-const renderSyncHistory = (tasks: SyncTaskRecord[]) =>
-  render(
+const renderSyncHistory = (tasks: SyncTaskRecord[]) => {
+  useAppStore.setState({ tasks, platforms })
+  return render(
     <I18nProvider>
-      <SyncHistory
-        platforms={platforms}
-        tasks={tasks}
-        onNewTask={() => {}}
-        onTaskRemove={() => {}}
-        onClearAll={() => {}}
-        pendingChoicesCount={0}
-        onGoConfirm={() => {}}
-        intervenableIds={[]}
-        onStopTask={() => {}}
-        onRetryTask={() => {}}
-      />
+      <SyncHistory />
     </I18nProvider>,
   )
+}
 
 beforeEach(() => {
   cleanup()
-  ;(window as unknown as { electronAPI: unknown }).electronAPI = {
-    initialSettings: { language: 'zh-CN' },
-    platform: 'darwin',
-  }
+  installMockElectronAPI()
+  resetStores()
 })
 
 describe('SyncHistory — 行摘要与来源展示', () => {

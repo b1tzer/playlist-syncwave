@@ -1,17 +1,23 @@
 import { useMemo, useState } from 'react'
-import type { PlatformMeta, PlatformSong } from '@core/models/platform'
+import type { PlatformSong } from '@core/models/platform'
+import type { MatchQuery } from '@core/models/match'
 import { createRendererLogger } from '../logging/rendererLogger'
 import type { SyncItemResult, SyncTaskRecord, SyncTaskStatus } from '@core/models/sync'
 import { useI18n } from '../i18n'
 import type { TranslationKey, TranslateParams } from '../i18n/translations'
-import { syncItemTitle } from '../sync/helpers'
+import { useSyncRunner } from '../sync/useSyncRunner'
+import { songDupKey, syncItemTitle } from '../sync/helpers'
 import { syncSourceLabel, isLocalSource, sourcePlatformId } from '../sync/sourceLabel'
 import { userFacingErrorMessage } from '../utils/ipcError'
+import { notifyError } from '../utils/notifyError'
 import { deriveTaskCounts, firstFailureReason, taskSummaryKind } from '@core/sync/taskStats'
+import { selectIntervenableIds, useAppStore } from '../stores/appStore'
+import { useShallow } from 'zustand/react/shallow'
 import SongList from './SongList'
 import PlatformLogo from './PlatformLogo'
 import ProgressBar from './ProgressBar'
 import LoadMoreSentinel from './LoadMoreSentinel'
+import { notify } from './toast'
 
 const log = createRendererLogger('renderer.sync-history')
 
@@ -22,22 +28,6 @@ type Translate = (key: TranslationKey, params?: TranslateParams) => string
 
 /** 除成功外的结束态：允许重新执行（复用上次已匹配数据） */
 const RETRYABLE_STATUSES: SyncTaskStatus[] = ['failed', 'interrupted', 'stopped']
-
-interface SyncHistoryProps {
-  platforms: PlatformMeta[]
-  tasks: SyncTaskRecord[]
-  onNewTask: () => void
-  onTaskRemove: (id: string) => void
-  onClearAll: () => void
-  /** 待用户手动选择的歌曲数（>0 时显示「去确认」入口） */
-  pendingChoicesCount: number
-  onGoConfirm: () => void
-  /** 可手动介入（停止）的任务 id：执行中且不在等待确认阶段 */
-  intervenableIds: string[]
-  onStopTask: (id: string) => void
-  /** 重新执行未成功的任务：复用原始输入与已匹配结果 */
-  onRetryTask: (task: SyncTaskRecord) => void
-}
 
 /**
  * 任务时间显示：优先按精确时间戳（绝对时间）实时格式化——
@@ -291,19 +281,19 @@ function TaskDetailSection({
   )
 }
 
-export default function SyncHistory({
-  platforms,
-  tasks,
-  onNewTask,
-  onTaskRemove,
-  onClearAll,
-  pendingChoicesCount,
-  onGoConfirm,
-  intervenableIds,
-  onStopTask,
-  onRetryTask,
-}: SyncHistoryProps) {
+export default function SyncHistory() {
   const { t, formatDateTime } = useI18n()
+  // 共享状态经 appStore 订阅：全量平台（logo 展示）、任务表、可介入任务、待确认数
+  const platforms = useAppStore((s) => s.platforms)
+  const tasks = useAppStore((s) => s.tasks)
+  const intervenableIds = useAppStore(useShallow(selectIntervenableIds))
+  const pendingChoicesCount = useAppStore((s) => s.pendingConfirm?.choices.length ?? 0)
+  const navigate = useAppStore((s) => s.navigate)
+  const removeTask = useAppStore((s) => s.removeTask)
+  const clearTasks = useAppStore((s) => s.clearTasks)
+  const setConfirmDismissed = useAppStore((s) => s.setConfirmDismissed)
+  // 重新执行独立 runner 实例（与各入口组件互不干扰，进度按 taskId 过滤）
+  const { run: runRetry } = useSyncRunner()
   const [expandedId, setExpandedId] = useState<string | null>(null)
   // 滚动分页：只渲染已加载部分，哨兵触发时追加下一页
   const [visibleCount, setVisibleCount] = useState(TASK_PAGE_SIZE)
@@ -345,7 +335,57 @@ export default function SyncHistory({
 
   const handleNewTask = () => {
     log.info('sync.new-task', '新建同步任务')
-    onNewTask()
+    navigate('create')
+  }
+
+  /** 重新打开待确认窗口 */
+  const handleGoConfirm = () => {
+    log.info('sync.go-confirm', '重新打开待确认窗口')
+    setConfirmDismissed(false)
+    navigate('create')
+  }
+
+  /** 停止运行中的任务（引擎在下一个检查点中止，任务状态由执行方收敛） */
+  const handleStopTask = async (id: string) => {
+    log.info('sync.stop-task', '停止同步任务', { taskId: id })
+    try {
+      await window.electronAPI.platforms.stopSync(id)
+    } catch (e) {
+      log.error('sync.stop-task-failed', '停止任务失败', e, { taskId: id })
+      notifyError(e, t('toast.syncFailedTitle'))
+    }
+  }
+
+  /**
+   * 重新执行未成功任务：复用原始输入清单，已匹配项直接复用上次查询到的
+   * 目标资源（跳过搜索），其余项重新搜索判定；产生新的任务记录，原历史记录保留。
+   */
+  const handleRetryTask = async (task: SyncTaskRecord) => {
+    // 原始输入优先；旧任务缺失时按明细 index 重建（choice 项 query 为当时判定用的候选）
+    const queries: MatchQuery[] =
+      task.rawInput.length > 0
+        ? task.rawInput
+        : [...task.detail].sort((a, b) => a.index - b.index).map((d) => d.query)
+    if (queries.length === 0) {
+      notify('error', t('toast.syncFailedTitle'), t('syncHistory.retryNoInput'))
+      return
+    }
+    // 已匹配项：dupKey -> songId（连同目标资源关键信息），主进程 lookupMapping 命中后直接复用
+    const reuseMatches = task.detail
+      .filter((d) => d.status === 'matched' && typeof d.songId === 'string' && d.songId !== '')
+      .map((d) => ({ key: songDupKey(d.query), songId: d.songId as string, matchedSong: d.matchedSong }))
+    log.info('sync.retry', '重新执行同步任务', {
+      taskId: task.id,
+      queries: queries.length,
+      reuse: reuseMatches.length,
+    })
+    await runRetry({
+      targetPlatform: task.targetPlatform,
+      queries,
+      name: task.name,
+      source: task.source,
+      reuseMatches,
+    })
   }
 
   const [clearConfirm, setClearConfirm] = useState(false)
@@ -420,7 +460,7 @@ export default function SyncHistory({
           <button
             onClick={() => {
               log.info('sync.go-confirm', '前往确认待选歌曲', { count: pendingChoicesCount })
-              onGoConfirm()
+              handleGoConfirm()
             }}
             className="flex items-center gap-1 rounded-full border border-tertiary px-2.5 py-0.5 font-label-sm text-label-sm text-tertiary transition-colors hover:bg-tertiary/10"
           >
@@ -452,7 +492,7 @@ export default function SyncHistory({
               onClick={() => {
                 if (clearConfirm) {
                   log.info('sync.clear-all', '确认清空同步历史', { count: tasks.length })
-                  onClearAll()
+                  clearTasks()
                   setClearConfirm(false)
                 } else {
                   setClearConfirm(true)
@@ -571,13 +611,13 @@ export default function SyncHistory({
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  {intervenable && <StopTaskButton onStop={() => onStopTask(task.id)} />}
+                  {intervenable && <StopTaskButton onStop={() => void handleStopTask(task.id)} />}
                   {RETRYABLE_STATUSES.includes(task.status) && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation()
                         log.info('sync.retry-task', '重新执行同步任务', { taskId: task.id })
-                        onRetryTask(task)
+                        void handleRetryTask(task)
                       }}
                       disabled={task.detail.length === 0 && task.rawInput.length === 0}
                       title={t('syncHistory.retryTaskHint')}
@@ -597,7 +637,7 @@ export default function SyncHistory({
                     onClick={(e) => {
                       e.stopPropagation()
                       log.info('sync.remove-task', '删除同步任务', { taskId: task.id })
-                      onTaskRemove(task.id)
+                      removeTask(task.id)
                     }}
                     disabled={task.status === 'running'}
                     title={t('syncHistory.removeTask')}
@@ -649,7 +689,7 @@ export default function SyncHistory({
                   <TaskDetailSection
                     task={task}
                     intervenable={intervenable}
-                    onStop={() => onStopTask(task.id)}
+                    onStop={() => void handleStopTask(task.id)}
                   />
                 </div>
               )}

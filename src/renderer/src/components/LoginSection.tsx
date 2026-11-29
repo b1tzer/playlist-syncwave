@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { PlatformAccount, PlatformMeta, QrLoginTicket } from '@core/models/platform'
+import type { QrLoginTicket } from '@core/models/platform'
 import { createRendererLogger } from '../logging/rendererLogger'
 import { useI18n } from '../i18n'
 import type { TranslationKey } from '../i18n/translations'
 import PlatformLogo from './PlatformLogo'
 import { notify } from './toast'
 import { notifyError } from '../utils/notifyError'
+import { useAppStore } from '../stores/appStore'
 
 const log = createRendererLogger('renderer.login')
 
@@ -19,14 +20,12 @@ const QR_STATUS_LABELS: Record<QrStatus, TranslationKey> = {
   scanned: 'login.scanned',
 }
 
-interface LoginSectionProps {
-  platforms: PlatformMeta[]
-  accounts: Record<string, PlatformAccount | null>
-  onAccountChange: (platform: string, account: PlatformAccount | null) => void
-}
-
-export default function LoginSection({ platforms, accounts, onAccountChange }: LoginSectionProps) {
+export default function LoginSection() {
   const { t } = useI18n()
+  // 共享状态经 appStore 订阅：全量平台与账号表，登录态变更写入 updateAccount
+  const platforms = useAppStore((s) => s.platforms)
+  const accounts = useAppStore((s) => s.accounts)
+  const onAccountChange = useAppStore((s) => s.updateAccount)
   const [qrFor, setQrFor] = useState<string | null>(null)
   const [qrChannel, setQrChannel] = useState<string>('')
   const [ticket, setTicket] = useState<QrLoginTicket | null>(null)

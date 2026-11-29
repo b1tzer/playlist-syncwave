@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react'
-import type { SyncTaskRecord, SyncTaskStatus } from '@core/models/sync'
+import type { SyncTaskStatus } from '@core/models/sync'
 import { deriveTaskCenterState } from '@core/sync/taskCenter'
 import { useI18n } from '../i18n'
 import type { TranslationKey } from '../i18n/translations'
 import { userFacingErrorMessage } from '../utils/ipcError'
 import { closeTaskToast, finishTaskToast, notifyTask, type ToastType } from '../stores/toastStore'
+import { useAppStore } from '../stores/appStore'
 
 /** 同屏最多展示的运行中任务卡，超出仅显示汇总 */
 const MAX_RUNNING = 3
@@ -25,8 +26,9 @@ const FINISHED_TOAST: Record<SyncTaskStatus, { type: ToastType; labelKey: Transl
  * 历史任务（应用重启恢复）不重复弹结果（deriveTaskCenterState 内部按 seen 过滤）。
  * 本组件不渲染 DOM；通知栈经 toastStore 订阅，不依赖与 ToastHost 的挂载顺序。
  */
-export default function TaskCenter({ tasks }: { tasks: SyncTaskRecord[] }) {
+export default function TaskCenter() {
   const { t } = useI18n()
+  const tasks = useAppStore((s) => s.tasks)
   const seenRef = useRef<Set<string>>(new Set())
   const activeRef = useRef<Set<string>>(new Set())
   const initializedRef = useRef(false)

@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseText } from '@core/parser/parseText'
 import type { FailedLine } from '@core/models/parse'
-import type { PendingConfirmSession, SyncTaskRecord } from '@core/models/sync'
-import type { PlatformAccount, PlatformMeta } from '@core/models/platform'
 import { createRendererLogger } from '../logging/rendererLogger'
 import { useI18n } from '../i18n'
 import { useSyncRunner } from '../sync/useSyncRunner'
@@ -13,6 +11,8 @@ import ProgressBar from './ProgressBar'
 import { notify } from './toast'
 import { notifyError } from '../utils/notifyError'
 import { operationAllowed } from '../utils/platformCapabilities'
+import { selectConfiguredPlatforms, useAppStore } from '../stores/appStore'
+import { useShallow } from 'zustand/react/shallow'
 
 const log = createRendererLogger('renderer.text-creator')
 
@@ -41,23 +41,11 @@ function loadDraft(): string {
   }
 }
 
-interface TextCreatorProps {
-  platforms: PlatformMeta[]
-  accounts: Record<string, PlatformAccount | null>
-  onTaskUpdate: (task: SyncTaskRecord) => void
-  /** 待确认会话（App 层持有，选择流程由 ConfirmSyncDialog 完成） */
-  pendingConfirm: PendingConfirmSession | null
-  onPendingConfirmChange: (session: PendingConfirmSession | null) => void
-}
-
-export default function TextCreator({
-  platforms,
-  accounts,
-  onTaskUpdate,
-  pendingConfirm,
-  onPendingConfirmChange,
-}: TextCreatorProps) {
+export default function TextCreator() {
   const { t, formatDate } = useI18n()
+  // 共享状态：已连接平台与待确认会话经 appStore 订阅（选择流程由 ConfirmSyncDialog 完成）
+  const platforms = useAppStore(useShallow(selectConfiguredPlatforms))
+  const pendingConfirm = useAppStore((s) => s.pendingConfirm)
   const [lines, setLines] = useState<string[]>(loadLines)
   const [draft, setDraft] = useState(loadDraft)
   const [editingIdx, setEditingIdx] = useState<number | null>(null)
@@ -120,16 +108,13 @@ export default function TextCreator({
     })
   }, [result])
 
-  /** 可作为同步目标的平台（已连接账号 + 具备建单/加曲能力；能力清单由平台适配器声明） */
+  /** 可作为同步目标的平台（platforms 已是已连接子集，此处再按建单/加曲能力过滤） */
   const targetPlatforms = useMemo(
     () =>
       platforms.filter(
-        (p) =>
-          accounts[p.id] !== null &&
-          operationAllowed(p, 'createPlaylist') &&
-          operationAllowed(p, 'addSongs'),
+        (p) => operationAllowed(p, 'createPlaylist') && operationAllowed(p, 'addSongs'),
       ),
-    [platforms, accounts],
+    [platforms],
   )
 
   // 目标平台列表动态变化时，校正当前选择
@@ -139,7 +124,8 @@ export default function TextCreator({
     }
   }, [targetPlatforms, target])
 
-  const loggedIn = target !== '' && accounts[target] !== null
+  // platforms 已过滤未连接平台：选中目标即视为已登录
+  const loggedIn = target !== ''
 
   const failedReason = (reason: FailedLine['reason']): string => {
     switch (reason) {
@@ -225,8 +211,6 @@ export default function TextCreator({
       queries,
       name,
       source: 'text-import',
-      onTaskUpdate,
-      onPendingConfirmChange,
     })
   }
 

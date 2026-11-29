@@ -7,8 +7,7 @@ import {
 } from 'react'
 import type { LocalPlaylist, LocalPlaylistSong } from '@core/models/localPlaylist'
 import type { MatchQuery } from '@core/models/match'
-import type { PlatformAccount, PlatformMeta, PlatformSong } from '@core/models/platform'
-import type { PendingConfirmSession, SyncTaskRecord } from '@core/models/sync'
+import type { PlatformSong } from '@core/models/platform'
 import { toM3u } from '@core/export/toM3u'
 import { toCsv } from '@core/export/toCsv'
 import { createRendererLogger } from '../logging/rendererLogger'
@@ -27,25 +26,17 @@ import PlaylistSelectionStatus from './PlaylistSelectionStatus'
 import PlaylistDeleteDialog from './PlaylistDeleteDialog'
 import { buildPlaylistMenuEntries } from './buildPlaylistMenu'
 import { usePlaylistMultiSelect } from '../hooks/usePlaylistMultiSelect'
+import { selectConfiguredPlatforms, useAppStore } from '../stores/appStore'
+import { useShallow } from 'zustand/react/shallow'
 
 const log = createRendererLogger('renderer.local-playlist')
 
-interface LocalPlaylistPanelProps {
-  platforms: PlatformMeta[]
-  accounts: Record<string, PlatformAccount | null>
-  onTaskUpdate: (task: SyncTaskRecord) => void
-  pendingConfirm: PendingConfirmSession | null
-  onPendingConfirmChange: (session: PendingConfirmSession | null) => void
-}
-
-export default function LocalPlaylistPanel({
-  platforms,
-  accounts,
-  onTaskUpdate,
-  pendingConfirm,
-  onPendingConfirmChange,
-}: LocalPlaylistPanelProps) {
+export default function LocalPlaylistPanel() {
   const { t } = useI18n()
+  // 共享状态经 appStore 订阅：已连接平台、账号表、待确认会话
+  const platforms = useAppStore(useShallow(selectConfiguredPlatforms))
+  const accounts = useAppStore((s) => s.accounts)
+  const pendingConfirm = useAppStore((s) => s.pendingConfirm)
   const { run, running: syncRunning } = useSyncRunner()
 
   const [playlists, setPlaylists] = useState<LocalPlaylist[]>([])
@@ -425,8 +416,6 @@ export default function LocalPlaylistPanel({
       name: playlist.name,
       source: 'local-playlist',
       sourceLocalPlaylistId: playlist.id,
-      onTaskUpdate,
-      onPendingConfirmChange,
     })
   }
 

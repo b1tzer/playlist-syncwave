@@ -200,12 +200,14 @@ run({ targetPlatform, queries, name, source, sourceLocalPlaylistId?, reuseMatche
 1. **第一步：toastStore + ToastHost/TaskCenter 订阅化**（✅ 已完成 2026-11-29）
    - 建 `stores/toastStore.ts`，`toast.tsx` 只留渲染；`TaskCenter` 先保持 `tasks` prop、只改调 store 函数与位置约束；删除「必须声明在 ToastHost 之后」。
    - 验证：`npm run typecheck && npm run lint && npm run test` 全绿（51 文件 612 项 + 9 live 跳过；新增 toastStore 9 项，存量 TaskCenter 断言原样通过）。
-2. **第二步：appStore + 状态迁移**
+2. **第二步：appStore + 状态迁移**（✅ 已完成 2026-11-29）
    - 建 `stores/appStore.ts`（含 init/任务/确认会话 actions）；App.tsx 改薄；各组件 props 删除与订阅改造；`useSyncRunner` 签名与内部改造同步完成（`patchTask` 合并）。
-   - 验证：全部自动化 + 手工回归清单（§7.4）。
-3. **第三步：任务单一写入源收口**
-   - 复查 `upsertTask` / `applyBroadcastTask` / `patchTask` 的所有调用点，确认无遗留直改 `tasks` 路径；删除 App 层残留的 `TERMINAL_STATUSES` 与 `handleTaskUpdate`。
-   - 验证：新增 `appStore.test.ts` 的防回滚/字段合并用例全绿 + 手工验证「同步进行中改名/主进程广播交错」场景。
+   - 实施偏差（相对设计）：复杂流程 handler（confirm/cancel/retry/stop）未迁入 store actions，而是下沉到对应组件内（ConfirmSyncDialog 内置 confirm/cancel，SyncHistory 内置 retry/stop）——组件可用 `useI18n` 取 `t`，避免 store 依赖语言上下文；App.tsx 因此缩减到纯布局薄壳（~120 行）。
+   - 新增 `setConfirmDismissed` action（重新打开已收起弹窗用）；数组型 selector（`selectConfiguredPlatforms`/`selectIntervenableIds`）配套 `useShallow` 订阅（zustand v5 返回新引用会无限渲染的坑）。
+   - 验证：`typecheck && lint && test && build` 全绿（53 文件 634 项 + 9 live 跳过；新增 appStore 15 项、useSyncRunner 5 项，存量 TaskCenter/SyncHistory 断言原样通过）。
+3. **第三步：任务单一写入源收口**（✅ 已完成 2026-11-29）
+   - 复查 `upsertTask` / `applyBroadcastTask` / `patchTask` 所有调用点：全量搜索 `TERMINAL_STATUSES/handleTaskUpdate/onTaskUpdate/onPendingConfirmChange` 仅剩 `appStore.ts` 内的防回滚逻辑（预期位置），无遗留直改 `tasks` 路径。
+   - 验证：appStore 防回滚/字段合并用例与 useSyncRunner「进度事件不覆盖主进程改名」回归用例全绿。
 
 ## 7. 测试方案
 

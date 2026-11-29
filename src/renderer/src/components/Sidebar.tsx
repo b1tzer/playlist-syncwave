@@ -1,11 +1,11 @@
-import type { PlatformAccount } from '@core/models/platform'
 import { createRendererLogger } from '../logging/rendererLogger'
 import { useI18n } from '../i18n'
 import type { TranslationKey } from '../i18n/translations'
+import { selectRunningTasksCount, useAppStore, type View } from '../stores/appStore'
 
 const log = createRendererLogger('renderer.nav')
 
-export type View = 'create' | 'playlists' | 'sync' | 'accounts' | 'settings'
+export type { View } from '../stores/appStore'
 
 const NAV_ITEMS: Array<{ id: View; labelKey: TranslationKey; icon: string }> = [
   { id: 'create', labelKey: 'nav.create', icon: 'edit_note' },
@@ -15,15 +15,12 @@ const NAV_ITEMS: Array<{ id: View; labelKey: TranslationKey; icon: string }> = [
   { id: 'settings', labelKey: 'nav.settings', icon: 'settings' },
 ]
 
-interface SidebarProps {
-  view: View
-  onNavigate: (view: View) => void
-  runningTasks: number
-  accounts: Record<string, PlatformAccount | null>
-}
-
-export default function Sidebar({ view, onNavigate, runningTasks, accounts }: SidebarProps) {
+export default function Sidebar() {
   const { t } = useI18n()
+  const view = useAppStore((s) => s.view)
+  const navigate = useAppStore((s) => s.navigate)
+  const accounts = useAppStore((s) => s.accounts)
+  const runningTasks = useAppStore(selectRunningTasksCount)
   const loggedInCount = Object.values(accounts).filter((a) => a !== null).length
   const isMac = window.electronAPI.platform === 'darwin'
 
@@ -47,7 +44,7 @@ export default function Sidebar({ view, onNavigate, runningTasks, accounts }: Si
               key={item.id}
               onClick={() => {
                 log.info('nav.click', '侧边栏切换视图', { view: item.id })
-                onNavigate(item.id)
+                navigate(item.id)
               }}
               className={`flex items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors ${
                 active

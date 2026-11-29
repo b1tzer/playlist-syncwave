@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from "react";
-import type { PendingConfirmSession } from "@core/models/sync";
 import { createRendererLogger } from "../logging/rendererLogger";
 import { useI18n } from "../i18n";
-import { formatDuration } from "../sync/helpers";
+import { failedDetailLines, formatDuration } from "../sync/helpers";
+import { deriveTaskCounts } from "@core/sync/taskStats";
+import { userFacingErrorMessage } from "../utils/ipcError";
+import { useAppStore } from "../stores/appStore";
 import CoverImage from "./CoverImage";
 
 const log = createRendererLogger("renderer.confirm-dialog");
@@ -30,23 +32,6 @@ export interface CandidateDisplayTemplate {
 export interface TargetTrackTemplate {
   title: string;
   artist?: string;
-}
-
-interface ConfirmSyncDialogProps {
-  session: PendingConfirmSession;
-  /** 每首的选择结果：choiceIndex -> 候选歌曲 id */
-  selections: Record<number, string>;
-  /** 用户显式跳过的 choice：choiceIndex -> true */
-  skips: Record<number, true>;
-  onSelect: (index: number, songId: string) => void;
-  /** 跳过当前这首（不写入任何版本） */
-  onSkip: (index: number) => void;
-  onConfirm: () => void;
-  /** 放弃整个会话（任务归为中断） */
-  onCancel: () => void;
-  /** 稍后处理：仅收起弹窗，会话保留 */
-  onDismiss: () => void;
-  confirming: boolean;
 }
 
 /** 文本与目标一致处（忽略大小写的子串）高亮 */
@@ -197,23 +182,27 @@ function CandidateCard({
  * 挂载在 App 层，切换视图不丢失。
  * 布局：头部与底部固定，仅候选区域滚动（整体窗口不随内容撑开）。
  */
-export default function ConfirmSyncDialog({
-  session,
-  selections,
-  skips,
-  onSelect,
-  onSkip,
-  onConfirm,
-  onCancel,
-  onDismiss,
-  confirming,
-}: ConfirmSyncDialogProps) {
+export default function ConfirmSyncDialog() {
   const { t } = useI18n();
+  // 会话与选择状态在 appStore：切换视图不丢失，「稍后处理」收起后可从同步历史重新打开
+  const session = useAppStore((s) => s.pendingConfirm);
+  const selections = useAppStore((s) => s.confirmSelections);
+  const skips = useAppStore((s) => s.confirmSkips);
+  const confirming = useAppStore((s) => s.confirming);
+  const selectChoice = useAppStore((s) => s.selectChoice);
+  const skipChoice = useAppStore((s) => s.skipChoice);
+  const dismissConfirm = useAppStore((s) => s.dismissConfirm);
+  const setConfirming = useAppStore((s) => s.setConfirming);
+  const upsertTask = useAppStore((s) => s.upsertTask);
+  const resetConfirmSession = useAppStore((s) => s.resetConfirmSession);
   const [current, setCurrent] = useState(0);
   /** 「放弃选择」二次确认：首次点击进入待确认态 */
   const [abandonConfirm, setAbandonConfirm] = useState(false);
 
-  const { choices } = session;
+  // session 由 App 挂载条件保证非空（挂载即会话存在）
+  const activeSession = session;
+  if (!activeSession) return null;
+  const { choices } = activeSession;
   const total = choices.length;
   const choice = choices[Math.min(current, total - 1)];
   const skippedThis = skips[current] === true;
@@ -233,7 +222,7 @@ export default function ConfirmSyncDialog({
       title: choice.query.title,
       songId,
     });
-    onSelect(current, songId);
+    selectChoice(current, songId);
     // 选完自动进入下一首（最后一首停留等待确认）
     if (current < total - 1) setCurrent((c) => Math.min(c + 1, total - 1));
   };
@@ -244,7 +233,7 @@ export default function ConfirmSyncDialog({
       title: choice.query.title,
       index: current,
     });
-    onSkip(current);
+    skipChoice(current);
     if (current < total - 1) setCurrent((c) => Math.min(c + 1, total - 1));
   };
 
@@ -256,10 +245,117 @@ export default function ConfirmSyncDialog({
   const handleAbandon = () => {
     if (abandonConfirm) {
       setAbandonConfirm(false);
-      onCancel();
+      void handleCancelPending();
     } else {
       setAbandonConfirm(true);
     }
+  };
+
+  /** 弹窗确认：全部选择完成后调用主进程完成同步 */
+  const handleConfirmSync = async () => {
+    if (confirming) return;
+    const { syncTaskId, target } = activeSession;
+    // 每首歌要么选定一个版本、要么显式跳过；未决的 choice 阻止确认
+    const sel = choices
+      .map((_, i) => {
+        if (skips[i]) return { choiceIndex: i, songId: "", skipped: true };
+        const songId = selections[i];
+        return typeof songId === "string" ? { choiceIndex: i, songId } : null;
+      })
+      .filter(
+        (s): s is { choiceIndex: number; songId: string; skipped?: boolean } => s !== null,
+      );
+    if (sel.length < choices.length) return;
+
+    log.info("sync.confirm", "确认手动选择并继续同步", {
+      targetPlatform: target,
+      selections: sel.length,
+    });
+    setConfirming(true);
+    try {
+      const rep = await window.electronAPI.platforms.confirmSync(target, syncTaskId, sel);
+      log.info("sync.confirm-done", "确认同步完成", {
+        targetPlatform: target,
+        playlistId: rep.playlistId,
+        added: rep.added,
+        failed: rep.failed.length,
+      });
+
+      if (rep.status === "stopped") {
+        // 确认后的写入被用户停止：任务归为 stopped，弹窗关闭（结果由任务中心原地更新任务卡）
+        const { task } = activeSession;
+        upsertTask({
+          ...task,
+          status: "stopped",
+          added: rep.added,
+          failed: rep.failed.length,
+          progress: 1,
+          failedDetail: failedDetailLines(t, rep.failed),
+          detail: rep.items,
+          playlistId: rep.playlistId || undefined,
+        });
+        resetConfirmSession();
+        return;
+      }
+
+      // 先建单流程：歌单已创建即为成功；空歌单（0 写入）如实提示，不再虚报失败
+      const ok = rep.playlistId !== "";
+      const { task } = activeSession;
+      // 终态计数以最终明细为权威口径：行摘要与展开明细永远一致
+      const counts = deriveTaskCounts(rep.items, {
+        added: rep.added,
+        failed: rep.failed.length,
+      });
+      upsertTask({
+        ...task,
+        name: rep.playlistName,
+        status: ok ? "done" : "failed",
+        total: rep.total,
+        added: counts.added,
+        failed: counts.failed,
+        progress: 1,
+        failedDetail: failedDetailLines(t, rep.failed),
+        detail: rep.items,
+        playlistId: rep.playlistId || undefined,
+      });
+      // 写入完成后直接关闭确认弹窗，结果由任务中心在任务卡上原地更新呈现
+      resetConfirmSession();
+    } catch (e) {
+      log.error("sync.confirm-failed", "确认同步失败", e, { targetPlatform: target });
+      // 主进程侧会话已失效：任务收敛为 failed（结果由任务中心原地更新任务卡呈现），
+      // 同时关闭确认弹窗（会话无法再确认，重试可经同步历史重新执行）
+      const { task } = activeSession;
+      upsertTask({
+        ...task,
+        status: "failed",
+        progress: 1,
+        failedDetail: [...task.failedDetail, userFacingErrorMessage(e, t("sync.failedGeneric"))],
+      });
+      resetConfirmSession();
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  /** 弹窗取消：主进程放弃会话，任务归为已中断 */
+  const handleCancelPending = async () => {
+    log.info("sync.cancel-pending", "取消待确认同步", {
+      taskId: activeSession.syncTaskId,
+    });
+    try {
+      await window.electronAPI.platforms.cancelSync(activeSession.syncTaskId);
+    } catch (e) {
+      log.error("sync.cancel-pending-failed", "放弃同步会话失败", e, {
+        taskId: activeSession.syncTaskId,
+      });
+    }
+    const { task } = activeSession;
+    upsertTask({
+      ...task,
+      status: "interrupted",
+      failedDetail: [...task.failedDetail, "任务已取消：用户放弃手动选择"],
+    });
+    resetConfirmSession();
   };
 
   return (
@@ -282,7 +378,7 @@ export default function ConfirmSyncDialog({
               </span>
               {/* 稍后处理：仅收起弹窗，会话保留，可随时从同步历史重新打开 */}
               <button
-                onClick={onDismiss}
+                onClick={dismissConfirm}
                 disabled={confirming}
                 title={t("confirmDialog.dismiss")}
                 className="flex items-center gap-1 rounded-md border border-outline-variant px-2 py-1 font-label-sm text-label-sm text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface disabled:opacity-40"
@@ -391,7 +487,7 @@ export default function ConfirmSyncDialog({
                 : t("confirmDialog.abandon")}
             </button>
             <button
-              onClick={onConfirm}
+              onClick={() => void handleConfirmSync()}
               disabled={confirming || !allDecided}
               className="ml-auto flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 font-label-md text-label-md font-medium text-on-primary transition-colors hover:bg-primary/85 disabled:opacity-40"
             >

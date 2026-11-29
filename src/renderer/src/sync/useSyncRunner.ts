@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react'
 import type { MatchQuery } from '@core/models/match'
 import type {
-  PendingConfirmSession,
   SyncItemResult,
   SyncMatchedResource,
   SyncReport,
@@ -12,6 +11,7 @@ import { useI18n } from '../i18n'
 import { userFacingErrorMessage } from '../utils/ipcError'
 import { syncFailedText } from './helpers'
 import { deriveTaskCounts, markTaskDetailFailed } from '@core/sync/taskStats'
+import { useAppStore } from '../stores/appStore'
 
 const log = createRendererLogger('renderer.sync-runner')
 
@@ -30,13 +30,12 @@ interface RunSyncArgs {
   sourceLocalPlaylistId?: string
   /** 重新执行时复用上次已匹配结果（dupKey -> songId），命中后跳过搜索 */
   reuseMatches?: Array<{ key: string; songId: string; matchedSong?: SyncMatchedResource }>
-  onTaskUpdate: (task: SyncTaskRecord) => void
-  onPendingConfirmChange: (session: PendingConfirmSession | null) => void
 }
 
 /**
  * 同步执行流程（建任务 → 进度/明细订阅 → 四种结果收敛与通知）。
  * 文本导入与歌单导入共用：调用方只负责准备 queries。
+ * 任务表与待确认会话经 appStore 写入（单一写入源），不再经回调上传。
  */
 export function useSyncRunner() {
   const { t, formatDateTime, formatDate } = useI18n()
@@ -58,9 +57,8 @@ export function useSyncRunner() {
       source,
       sourceLocalPlaylistId,
       reuseMatches,
-      onTaskUpdate,
-      onPendingConfirmChange,
     }: RunSyncArgs) => {
+      const store = useAppStore.getState()
       setRunning(true)
       setError('')
       setReport(null)
@@ -90,14 +88,15 @@ export function useSyncRunner() {
         // 来源本地歌单 id 随任务持久化：中断恢复完成后同样登记反向关联
         sourceLocalPlaylistId,
       }
-      onTaskUpdate(baseTask)
+      store.upsertTask(baseTask)
 
       // 逐首明细实时累积（主进程 sync:step 广播），供同步历史详情清单展示
       const detailRef: SyncItemResult[] = []
       const offProgress = window.electronAPI.platforms.onSyncProgress((p) => {
         if (p.taskId !== taskId) return
         setProgress(p)
-        onTaskUpdate({ ...baseTask, progress: p.ratio, detail: [...detailRef] })
+        // 字段级合并：progress/detail 单独 patch，不覆盖主进程中途更新的字段（如改名）
+        useAppStore.getState().patchTask(taskId, { progress: p.ratio, detail: [...detailRef] })
       })
       const offStep = window.electronAPI.platforms.onSyncStep((step) => {
         if (step.taskId !== taskId) return
@@ -105,7 +104,7 @@ export function useSyncRunner() {
         const idx = detailRef.findIndex((d) => d.index === step.item.index)
         if (idx === -1) detailRef.push(step.item)
         else detailRef[idx] = step.item
-        onTaskUpdate({ ...baseTask, progress: baseTask.progress, detail: [...detailRef] })
+        useAppStore.getState().patchTask(taskId, { detail: [...detailRef] })
       })
 
       try {
@@ -136,9 +135,9 @@ export function useSyncRunner() {
             // 先建单流程：等待确认时歌单已创建，中断恢复可直接续写
             playlistId: rep.playlistId || undefined,
           }
-          onTaskUpdate(runningTask)
-          // 会话提升到 App 层：分步确认弹窗接管选择流程
-          onPendingConfirmChange({
+          useAppStore.getState().upsertTask(runningTask)
+          // 会话进入 appStore：分步确认弹窗接管选择流程
+          useAppStore.getState().setPendingConfirm({
             syncTaskId,
             task: runningTask,
             target: targetPlatform,
@@ -152,7 +151,7 @@ export function useSyncRunner() {
             targetPlatform,
             added: rep.added,
           })
-          onTaskUpdate({
+          useAppStore.getState().upsertTask({
             ...baseTask,
             name: rep.playlistName,
             status: 'stopped',
@@ -182,7 +181,7 @@ export function useSyncRunner() {
           added: rep.added,
           failed: rep.failed.length,
         })
-        onTaskUpdate({
+        useAppStore.getState().upsertTask({
           ...baseTask,
           name: rep.playlistName,
           status: ok ? 'done' : 'failed',
@@ -202,7 +201,7 @@ export function useSyncRunner() {
         // 失败结果由任务中心在任务卡上原地更新呈现，执行方不再弹 toast
         // 整体异常：明细收敛为全失败，与 failed=total 标量自洽（保留 query 供重新执行）
         const failedDetail = markTaskDetailFailed([...detailRef], queries, msg)
-        onTaskUpdate({
+        useAppStore.getState().upsertTask({
           ...baseTask,
           status: 'failed',
           added: 0,

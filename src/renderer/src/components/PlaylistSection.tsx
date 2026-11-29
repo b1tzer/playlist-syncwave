@@ -5,15 +5,9 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import type {
-  PlatformAccount,
-  PlatformMeta,
-  PlatformPlaylist,
-  PlatformSong,
-} from '@core/models/platform'
+import type { PlatformPlaylist, PlatformSong } from '@core/models/platform'
 import type { LocalPlaylist } from '@core/models/localPlaylist'
 import type { MatchQuery } from '@core/models/match'
-import type { PendingConfirmSession, SyncTaskRecord } from '@core/models/sync'
 import { VISIBLE_REFRESH_CHECK_MS } from '@core/cachePolicy'
 import { toM3u } from '@core/export/toM3u'
 import { toCsv } from '@core/export/toCsv'
@@ -34,6 +28,8 @@ import PlaylistSelectionStatus from './PlaylistSelectionStatus'
 import PlaylistDeleteDialog from './PlaylistDeleteDialog'
 import { buildPlaylistMenuEntries } from './buildPlaylistMenu'
 import { usePlaylistMultiSelect } from '../hooks/usePlaylistMultiSelect'
+import { selectConfiguredPlatforms, useAppStore } from '../stores/appStore'
+import { useShallow } from 'zustand/react/shallow'
 import { notify } from './toast'
 import { notifyError } from '../utils/notifyError'
 import { operationAllowed, operationReason } from '../utils/platformCapabilities'
@@ -51,28 +47,16 @@ const SEARCH_PAGE_SIZE = 20
 const SLOW_FETCH_THRESHOLD_MS = 3_000
 
 interface PlaylistSectionProps {
-  platforms: PlatformMeta[]
-  accounts: Record<string, PlatformAccount | null>
-  searchQuery: string
   /** 视图是否可见：隐藏视图暂停轮询与可见性刷新，避免后台重复 IPC */
   visible: boolean
-  /** 同步任务记录上报（同步历史展示与持久化） */
-  onTaskUpdate: (task: SyncTaskRecord) => void
-  /** 待确认会话（App 层持有，选择流程由 ConfirmSyncDialog 完成） */
-  pendingConfirm: PendingConfirmSession | null
-  onPendingConfirmChange: (session: PendingConfirmSession | null) => void
 }
 
-export default function PlaylistSection({
-  platforms,
-  accounts,
-  searchQuery,
-  visible,
-  onTaskUpdate,
-  pendingConfirm,
-  onPendingConfirmChange,
-}: PlaylistSectionProps) {
+export default function PlaylistSection({ visible }: PlaylistSectionProps) {
   const { t } = useI18n()
+  // 共享状态经 appStore 订阅：已连接平台、全局搜索词、待确认会话
+  const platforms = useAppStore(useShallow(selectConfiguredPlatforms))
+  const searchQuery = useAppStore((s) => s.search)
+  const pendingConfirm = useAppStore((s) => s.pendingConfirm)
   const [active, setActive] = useState<string>('')
 
   // 平台列表动态变化时，校正当前选中的平台（'local' 为本地歌单标签，不参与校正）
@@ -182,7 +166,9 @@ export default function PlaylistSection({
   const searchPageRef = useRef(1)
   const searchLoadingMoreRef = useRef(false)
 
-  const loggedIn = active !== '' && active !== 'local' && accounts[active] !== null
+  // platforms 为已连接子集：选中平台 id 在列表中即视为已登录
+  const loggedIn =
+    active !== '' && active !== 'local' && platforms.some((p) => p.id === active)
   const keyword = searchQuery.trim().toLowerCase()
 
   const activeMeta = platforms.find((p) => p.id === active)
@@ -212,11 +198,10 @@ export default function PlaylistSection({
   } = usePlaylistMultiSelect(visiblePlaylists.map((p) => p.id))
 
   const sourceName = platforms.find((p) => p.id === active)?.name ?? active
-  /** 右键可同步到的目标平台：已登录 + 非源平台 + 具备建单/加曲能力 */
+  /** 右键可同步到的目标平台：非源平台 + 具备建单/加曲能力（platforms 已为已连接子集） */
   const syncTargets = platforms.filter(
     (p) =>
       p.id !== active &&
-      accounts[p.id] !== null &&
       operationAllowed(p, 'createPlaylist') &&
       operationAllowed(p, 'addSongs'),
   )
@@ -1030,11 +1015,8 @@ export default function PlaylistSection({
     }
     if (gathering || syncRunning || pendingConfirm !== null) return
     const targetMeta = platforms.find((p) => p.id === targetPlatform)
-    if (!targetMeta || accounts[targetPlatform] === null) {
-      notify(
-        'error',
-        t('playlist.targetNotLoggedIn', { platform: targetMeta?.name ?? targetPlatform }),
-      )
+    if (!targetMeta) {
+      notify('error', t('playlist.targetNotLoggedIn', { platform: targetPlatform }))
       return
     }
     log.info('playlist.sync-to', '从歌单发起跨平台同步', {
@@ -1071,8 +1053,6 @@ export default function PlaylistSection({
         name,
         // 携带来源平台 id：同步历史展示「A 平台 → B 平台」，而非笼统的「歌单导入」
         source: `playlist-import:${active}`,
-        onTaskUpdate,
-        onPendingConfirmChange,
       })
     } catch (e) {
       log.error('playlist.sync-gather-failed', '拉取歌单歌曲失败', e, { sourcePlatform: active })
@@ -1134,13 +1114,7 @@ export default function PlaylistSection({
       </div>
 
       {active === 'local' ? (
-        <LocalPlaylistPanel
-          platforms={platforms}
-          accounts={accounts}
-          onTaskUpdate={onTaskUpdate}
-          pendingConfirm={pendingConfirm}
-          onPendingConfirmChange={onPendingConfirmChange}
-        />
+        <LocalPlaylistPanel />
       ) : !loggedIn ? (
         <div className="mt-6 flex flex-col items-center rounded-lg border border-dashed border-outline-variant bg-surface-container-low px-6 py-14 text-center">
           <span className="material-symbols-outlined text-5xl text-outline">queue_music</span>

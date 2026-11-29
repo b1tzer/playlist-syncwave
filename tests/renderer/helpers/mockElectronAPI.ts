@@ -16,6 +16,7 @@ export function installMockElectronAPI(
     platform: opts.platform ?? 'darwin',
     initialSettings: opts.initialSettings ?? { language: 'zh-CN', theme: 'dark' },
     log: vi.fn(),
+    onNavigate: vi.fn(() => () => {}),
     platforms: {
       stopSync: vi.fn().mockResolvedValue(undefined),
       list: vi.fn().mockResolvedValue([]),
