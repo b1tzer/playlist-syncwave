@@ -167,6 +167,12 @@ const api = {
     /** 网页登录：主进程打开登录窗口，成功后返回账号；用户取消返回 null */
     beginWebLogin: (platform: string): Promise<PlatformAccount | null> =>
       invoke('platform:begin-web-login', platform),
+    /** 发送短信验证码（手机号短信登录平台） */
+    sendSmsCode: (platform: string, phone: string): Promise<void> =>
+      invoke('platform:send-sms-code', platform, phone),
+    /** 手机号 + 短信验证码登录：成功后返回账号 */
+    smsLogin: (platform: string, phone: string, code: string): Promise<PlatformAccount | null> =>
+      invoke('platform:sms-login', platform, phone, code),
     loginStatus: (platform: string): Promise<PlatformAccount | null> =>
       invoke('platform:login-status', platform),
     logout: (platform: string): Promise<void> => invoke('platform:logout', platform),

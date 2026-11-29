@@ -6,13 +6,13 @@
     <meta name="theme-color" content="#0b0d16" />
     <meta
       name="description"
-      content="SyncWave 是一款本地优先的跨平台歌单同步桌面应用：粘贴文本即可创建歌单，在网易云音乐、QQ 音乐、酷狗音乐与 Apple Music 之间智能匹配并同步。"
+      content="SyncWave 是一款本地优先的跨平台歌单同步桌面应用：粘贴文本即可创建歌单，在网易云音乐、QQ 音乐、酷狗音乐、Apple Music、Spotify 与咪咕音乐之间智能匹配并同步。"
     />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="SyncWave · 让歌单自由流动" />
     <meta
       property="og:description"
-      content="粘贴文本创建歌单，在网易云、QQ 音乐、酷狗与 Apple Music 之间一键同步。本地优先，凭证加密。"
+      content="粘贴文本创建歌单，在网易云、QQ 音乐、酷狗、Apple Music、Spotify 与咪咕音乐之间一键同步。本地优先，凭证加密。"
     />
     <meta property="og:url" content="https://b1tzer.github.io/playlist-syncwave/" />
     <link rel="icon" type="image/svg+xml" href="./assets/app-icon.svg" />
@@ -123,7 +123,7 @@
             <span class="eyebrow"><span class="pulse-dot"></span> v0.1.1 · 跨平台歌单同步桌面应用</span>
             <h1>让歌单<br /><span class="gradient-text">自由流动。</span></h1>
             <p class="hero-lead">
-              粘贴一段文本就能建好歌单，在网易云音乐、QQ 音乐、酷狗音乐与 Apple Music 之间智能匹配、一键同步。
+              粘贴一段文本就能建好歌单，在网易云音乐、QQ 音乐、酷狗音乐、Apple Music、Spotify 与咪咕音乐之间智能匹配、一键同步。
               数据留在本地，凭证安心加密。
             </p>
             <div class="hero-actions">
@@ -159,6 +159,8 @@
             <span><img src="./assets/qqmusic.svg" alt="" /> QQ 音乐</span>
             <span><img src="./assets/kugou.png" alt="" /> 酷狗音乐</span>
             <span><img src="./assets/applemusic.svg" alt="" /> Apple Music</span>
+            <span><img src="./assets/spotify.svg" alt="" /> Spotify</span>
+            <span><img src="./assets/migu.png" alt="" /> 咪咕音乐</span>
           </div>
         </div>
       </section>
@@ -245,8 +247,8 @@
         <div class="container">
           <div class="section-head reveal">
             <span class="section-kicker">支持平台</span>
-            <h2>四处收藏，一个入口。</h2>
-            <p>网易云音乐、QQ 音乐、酷狗音乐与 Apple Music 都支持读取与写入，账号可同时登录、独立管理。</p>
+            <h2>六处收藏，一个入口。</h2>
+            <p>网易云音乐、QQ 音乐、酷狗音乐、Apple Music、Spotify 与咪咕音乐都支持读取与写入，账号可同时登录、独立管理。</p>
           </div>
 
           <div class="platform-grid">
@@ -269,6 +271,16 @@
               <div class="platform-top"><img src="./assets/applemusic.svg" alt="" /><div><h3>Apple Music</h3><span>应用内网页登录</span></div></div>
               <p>支持建单、加曲与改名；官方 API 未提供移除歌曲端点，该操作不可用。</p>
               <div class="platform-tags"><span>来源 + 目标</span><span>无需开发者账号</span></div>
+            </article>
+            <article class="platform-card reveal">
+              <div class="platform-top"><img src="./assets/spotify.svg" alt="" /><div><h3>Spotify</h3><span>官方 OAuth 授权</span></div></div>
+              <p>官方 Web API 完整读写，歌曲自带 ISRC 精确匹配；登录走 OAuth 2.0 + PKCE 标准授权。</p>
+              <div class="platform-tags"><span>来源 + 目标</span><span>ISRC 匹配</span></div>
+            </article>
+            <article class="platform-card reveal">
+              <div class="platform-top"><img src="./assets/migu.png" alt="" /><div><h3>咪咕音乐</h3><span>手机号验证码登录</span></div></div>
+              <p>曲库与主流平台互补，经典老歌版权强；支持歌单读写与批量加歌。</p>
+              <div class="platform-tags"><span>来源 + 目标</span><span>短信验证码</span></div>
             </article>
           </div>
           <p class="platform-footnote reveal">同步仅操作你自己账号下的歌单元数据，不绕过平台版权限制。</p>

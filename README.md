@@ -7,7 +7,7 @@
 ## 功能特性
 
 - **快速建歌单**：粘贴文本 / 导入文件（m3u、csv、txt）/ 平台分享链接，自动探测格式并解析「歌名 - 歌手」批量创建歌单，全程无需手动选择格式
-- **跨平台同步**：从网易云音乐、QQ 音乐、酷狗音乐、Apple Music 拉取歌单，经「标题 + 歌手」归一化精确匹配后写入目标平台；匹配阶段受控并发加速（并发搜索池 + 双关键词并行预取 + 关键词缓存 + 全局限速与限流冷却）；同歌不同作者时进入候选确认，由用户裁决
+- **跨平台同步**：从网易云音乐、QQ 音乐、酷狗音乐、Apple Music、Spotify、咪咕音乐拉取歌单，经「标题 + 歌手」归一化精确匹配后写入目标平台；匹配阶段受控并发加速（并发搜索池 + 双关键词并行预取 + 关键词缓存 + 全局限速与限流冷却）；同歌不同作者时进入候选确认，由用户裁决
 - **歌单管理**：右键新建、重命名、删除歌单，增删歌曲（平台搜索添加支持滚动分页与已添加标记）；歌曲列表带 # / 歌名 / 歌手 / 专辑 / 时长固定表头，支持鼠标点选、Shift 连选与拖拽多选并批量删除；平台歌单可整单保存到本地并显示封面，重复保存按来源增量更新、可合并到同一个本地歌单并显示来源平台；保留来源平台 id 与歌曲次级唯一标识；本地歌单库支持右键菜单（重命名 / 同步到 / 导出 / 删除）与导入导出（m3u / csv）
 - **同步中心**：同步任务历史（按状态多选筛选，默认全部）、增量同步、跨平台歌曲映射缓存（人工确认优先）
 - **歌曲与实体面板**：点击歌名弹出歌曲详情卡（封面 / 时长 / 歌手 / 专辑 / 发行时间 / 歌词预览与展开 / 来源平台，可在平台打开，卡内歌手 / 专辑可直接跳转查询）；点击歌手名显示该歌手的歌曲清单，点击专辑名显示发行时间与专辑曲目清单（支持网易云音乐、QQ 音乐、酷狗音乐，曲目可点击直达平台歌曲页）；同名歌手自动消歧，多候选时点选确认并记住选择，之后点击直达
@@ -23,10 +23,16 @@
 | QQ 音乐 | 源 + 目标 | 二维码扫码（QQ音乐 App / 微信 / 手机 QQ 三通道） |
 | 酷狗音乐 | 源 + 目标 | 二维码扫码（登录凭证与设备指纹绑定） |
 | Apple Music | 源 + 目标 | 网页登录（社区路径：网页前端 developer token + 登录 cookie） |
+| Spotify | 源 + 目标 | 网页登录（官方 OAuth 2.0 + PKCE 授权） |
+| 咪咕音乐 | 源 + 目标 | 手机号 + 短信验证码登录 |
 
 > Apple Music 说明：官方 API 支持创建/追加曲目/改名/删除歌单，但不提供「移除歌曲」端点（该操作不可用）；凭证由应用内登录窗口自动提取，无需开发者账号。官方 API 不提供用户资料接口；网页登录在 cookie 到手后立即显示已登录，随后在后台抓取页面昵称、跳转账户设置页读取 Apple ID 邮箱并自动刷新账号卡片（抓不到则显示地区码 UID）；邮箱仅存于本地加密凭证。
 >
 > 酷狗说明：歌单列表仅显示自建/系统歌单（收藏的他人歌单不显示）；写操作依赖设备指纹，删除 `kugou-device.json` 会导致登录失效。
+>
+> Spotify 说明：使用官方 Web API（歌曲自带 ISRC 标识，同步到 Spotify 时可 `isrc:` 精确匹配）；登录为 OAuth 2.0 Authorization Code + PKCE 标准桌面授权流，需先在 [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) 注册应用，将 client id 填入 `src/platforms/spotify/index.ts` 并把回调地址 `http://127.0.0.1:8898/callback` 加入 Redirect URIs。中国区账号不可用，登录与请求需可访问 spotify.com 的网络环境。
+>
+> 咪咕说明：登录走官方 passport 手机号 + 短信动态密码通道（RSA 加密表单）；凭证为 pacmtoken，上游会经响应轮换，应用自动续期。写接口（建单/加歌/重命名/删除）已按社区接口清单实现，待真机账号实测。
 
 同步仅操作用户自己账号下的歌单元数据，不绕过平台版权限制。
 
@@ -90,7 +96,7 @@ npm run dist:linux  # Linux：AppImage
 - **桌面框架**：Electron + electron-vite
 - **前端**：React + TypeScript（strict）+ Tailwind CSS + Zustand
 - **数据**：better-sqlite3（WAL 模式，版本化 schema 迁移）
-- **平台接入**：NeteaseCloudMusicApi（网易云）、@yakult-green-tea/qq-music-api（QQ 音乐 Node 模式）、kugoumusicapi（酷狗，库模式直调）、Apple Music Web API（社区路径，适配器自实现）
+- **平台接入**：NeteaseCloudMusicApi（网易云）、@yakult-green-tea/qq-music-api（QQ 音乐 Node 模式）、kugoumusicapi（酷狗，库模式直调）、Apple Music Web API（社区路径，适配器自实现）、Spotify Web API（官方，适配器自实现）、咪咕音乐 H5 接口（适配器自实现）
 - **测试**：Vitest（+ jsdom / Testing Library 组件测试）
 - **打包分发**：electron-builder + electron-updater
 

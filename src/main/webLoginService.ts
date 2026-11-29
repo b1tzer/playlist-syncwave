@@ -311,6 +311,78 @@ async function readProfile(
   return undefined
 }
 
+/**
+ * OAuth 回调式网页登录（如 Spotify）：打开授权页，用户确认后平台跳转 redirectUri，
+ * 在窗口导航时拦截该回调并从 URL 提取 authorization code 返回。
+ *
+ * - 复用独立持久化 session partition，与主应用隔离；
+ * - 不需要真实回调服务器：redirectUri 仅作导航匹配，不加载；
+ * - 用户关闭窗口视为取消，返回 null。
+ */
+export async function beginOAuthLogin(
+  loginUrl: string,
+  redirectUri: string,
+  title: string,
+): Promise<string | null> {
+  const partition = 'persist:web-login'
+  const win = new BrowserWindow({
+    width: 860,
+    height: 700,
+    title,
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+
+  return new Promise<string | null>((resolve) => {
+    let resolved = false
+    const resolveOnce = (value: string | null) => {
+      if (resolved) return
+      resolved = true
+      if (!win.isDestroyed()) win.destroy()
+      resolve(value)
+    }
+
+    win.on('closed', () => resolveOnce(null))
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    // 回调拦截：平台把用户跳回 redirectUri 即视为授权完成
+    win.webContents.on('will-navigate', (event, url) => {
+      if (!url.startsWith(redirectUri)) return
+      event.preventDefault()
+      log.info('login.oauth.callback', '拦截到 OAuth 回调')
+      try {
+        const code = new URL(url).searchParams.get('code')
+        if (!code) {
+          log.warn('login.oauth.callback', 'OAuth 回调缺少授权码')
+          resolveOnce(null)
+          return
+        }
+        resolveOnce(code)
+      } catch (e) {
+        log.warn('login.oauth.callback', 'OAuth 回调解析失败', {
+          message: e instanceof Error ? e.message : String(e),
+        })
+        resolveOnce(null)
+      }
+    })
+
+    setTimeout(() => {
+      log.warn('login.oauth.timeout', 'OAuth 登录超时')
+      resolveOnce(null)
+    }, LOGIN_TIMEOUT_MS)
+
+    log.info('login.oauth.start', '打开 OAuth 授权窗口', { loginUrl, redirectUri })
+    void win.loadURL(loginUrl).catch((e: unknown) => {
+      log.error('login.oauth.load-failed', '授权页加载失败', e, { loginUrl })
+      resolveOnce(null)
+    })
+  })
+}
+
 /** 提取 URL 的注册域（hostname 末两段，如 apple.com），非法返回 null */
 function registerDomain(url: string): string | null {
   try {

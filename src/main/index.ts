@@ -70,7 +70,7 @@ import {
 } from './localPlaylistService'
 import { importPlatformPlaylistToLocal } from './localPlaylistImportService'
 import { loadWindowState, trackWindowState } from './windowState'
-import { beginWebLogin } from './webLoginService'
+import { beginWebLogin, beginOAuthLogin } from './webLoginService'
 import { buildApplicationMenu, installWindowShortcuts } from './menu'
 import { setupAutoUpdater, checkForUpdates, openInstaller, setAutoUpdateEnabled } from './updater'
 import { notifySyncResult, notifySyncStopped } from './notifications'
@@ -473,6 +473,25 @@ ipcMain.handle('platform:begin-web-login', (_event, platform: string) =>
       }
       const adapter = await resolveAdapter(platform)
 
+      // OAuth 回调模式（如 Spotify）：PKCE 准备 → 拦截回调取授权码 → 平台侧换完整凭证。
+      // 凭证构造即完成登录，无「最小凭证先行」与页面资料抓取阶段。
+      if (webLogin.oauth && adapter.webLoginPrepare && adapter.webLoginSetup) {
+        const prepared = await adapter.webLoginPrepare()
+        const code = await beginOAuthLogin(prepared.url, prepared.redirectUri, services.meta.name)
+        if (!code) {
+          ipcLog.info('platform.begin-web-login', 'OAuth 登录取消', { platform })
+          return null
+        }
+        const credential = await adapter.webLoginSetup(code)
+        services.saveCredential(credential)
+        clearCachedLoginStatus(platform)
+        const account = await adapter.getLoginStatus(credential)
+        setCachedLoginStatus(platform, account)
+        broadcastAccountsChanged(platform)
+        ipcLog.info('platform.begin-web-login', 'OAuth 登录完成', { platform })
+        return account
+      }
+
       // 后台任务串行：先校验凭证，再把页面抓到的资料补进凭证
       let chain: Promise<void> = Promise.resolve()
       const queue = (task: () => Promise<void>) => {
@@ -584,6 +603,39 @@ ipcMain.handle('platform:check-qr', (_event, platform: string, key: string) =>
     { platform },
     // 轮询接口高频调用，完成日志降为 debug
     'debug',
+  ),
+)
+
+ipcMain.handle('platform:send-sms-code', (_event, platform: string, phone: string) =>
+  ipcLog.time(
+    'platform.send-sms-code',
+    async () => {
+      const adapter = await resolveAdapter(platform)
+      if (!adapter.sendSmsCode) throw new Error('该平台不支持短信验证码登录')
+      await adapter.sendSmsCode(phone)
+    },
+    { platform },
+  ),
+)
+
+ipcMain.handle('platform:sms-login', (_event, platform: string, phone: string, code: string) =>
+  ipcLog.time(
+    'platform.sms-login',
+    async () => {
+      const services = getPlatform(platform)
+      const adapter = await resolveAdapter(platform)
+      if (!adapter.smsLogin) throw new Error('该平台不支持短信验证码登录')
+      const credential = await adapter.smsLogin(phone, code)
+      services.saveCredential(credential)
+      // 凭证已更换：清缓存，渲染层下次 login-status 查询用新凭证并重新缓存
+      clearCachedLoginStatus(platform)
+      const account = await adapter.getLoginStatus(credential)
+      setCachedLoginStatus(platform, account)
+      broadcastAccountsChanged(platform)
+      ipcLog.info('platform.sms-login', '短信验证码登录成功，凭证已保存', { platform })
+      return account
+    },
+    { platform },
   ),
 )
 

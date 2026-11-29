@@ -35,6 +35,14 @@ export default function LoginSection({ platforms, accounts, onAccountChange }: L
   const [error, setError] = useState<string>('')
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
+  // --- 短信验证码登录表单状态 ---
+  const [smsFor, setSmsFor] = useState<string | null>(null)
+  const [smsPhone, setSmsPhone] = useState('')
+  const [smsCode, setSmsCode] = useState('')
+  const [smsSending, setSmsSending] = useState(false)
+  const [smsSubmitting, setSmsSubmitting] = useState(false)
+  const [smsError, setSmsError] = useState('')
+
   const stopPolling = () => {
     if (pollRef.current) {
       clearInterval(pollRef.current)
@@ -62,6 +70,15 @@ export default function LoginSection({ platforms, accounts, onAccountChange }: L
     // 网页登录平台（如 Apple Music 无扫码接口）：主进程打开登录窗口，无二维码弹窗
     if (platforms.find((p) => p.id === platform)?.loginType === 'web') {
       return startWebLogin(platform)
+    }
+    // 手机号短信验证码登录平台（如咪咕）：打开表单弹窗
+    if (platforms.find((p) => p.id === platform)?.loginType === 'sms') {
+      setSmsFor(platform)
+      setSmsPhone('')
+      setSmsCode('')
+      setSmsError('')
+      setSmsSubmitting(false)
+      return
     }
     const channels = platforms.find((p) => p.id === platform)?.loginChannels ?? []
     // 空字符串（qrChannel 初始值）不是有效渠道，必须用 || 而非 ?? 回退到默认渠道
@@ -165,6 +182,56 @@ export default function LoginSection({ platforms, accounts, onAccountChange }: L
     log.info('login.logout', '退出登录', { platform })
     await window.electronAPI.platforms.logout(platform)
     onAccountChange(platform, null)
+  }
+
+  /** 发送短信验证码 */
+  const sendSms = async () => {
+    if (!smsFor) return
+    const phone = smsPhone.trim()
+    if (!/^1\d{10}$/.test(phone)) {
+      setSmsError(t('login.phoneInvalid'))
+      return
+    }
+    setSmsError('')
+    setSmsSending(true)
+    try {
+      await window.electronAPI.platforms.sendSmsCode(smsFor, phone)
+      log.info('login.sms.code-sent', '验证码已发送', { platform: smsFor })
+      notify('success', t('login.smsSent'), t('login.smsTitle'))
+    } catch (e) {
+      log.error('login.sms.send-failed', '验证码发送失败', e, { platform: smsFor })
+      notifyError(e, t('login.failed'))
+      setSmsError(e instanceof Error ? e.message : t('login.failed'))
+    } finally {
+      setSmsSending(false)
+    }
+  }
+
+  /** 手机号 + 验证码登录 */
+  const submitSms = async () => {
+    if (!smsFor || smsSubmitting) return
+    const phone = smsPhone.trim()
+    const code = smsCode.trim()
+    if (!phone || !code) return
+    setSmsError('')
+    setSmsSubmitting(true)
+    try {
+      const account = await window.electronAPI.platforms.smsLogin(smsFor, phone, code)
+      if (account) {
+        log.info('login.sms.success', '短信验证码登录成功', { platform: smsFor })
+        onAccountChange(smsFor, account)
+        notify('success', t('login.success'), t('login.webSuccessDetail', { platform: smsFor }))
+        setSmsFor(null)
+      } else {
+        setSmsError(t('login.failed'))
+      }
+    } catch (e) {
+      log.error('login.sms.failed', '短信验证码登录失败', e, { platform: smsFor })
+      notifyError(e, t('login.failed'))
+      setSmsError(e instanceof Error ? e.message : t('login.failed'))
+    } finally {
+      setSmsSubmitting(false)
+    }
   }
 
   const loggedInCount = platforms.filter((p) => accounts[p.id] !== null).length
@@ -281,15 +348,21 @@ export default function LoginSection({ platforms, accounts, onAccountChange }: L
                       className="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 font-label-md text-label-md font-medium text-on-primary transition-colors hover:bg-primary/85 disabled:opacity-50"
                     >
                       <span className="material-symbols-outlined text-sm">
-                        {p.loginType === 'web' ? 'open_in_new' : 'qr_code_scanner'}
+                        {p.loginType === 'web'
+                          ? 'open_in_new'
+                          : p.loginType === 'sms'
+                            ? 'smartphone'
+                            : 'qr_code_scanner'}
                       </span>
                       {p.loginType === 'web'
                         ? loading
                           ? t('login.webWaiting')
                           : t('login.webLogin')
-                        : loading && qrFor === p.id
-                          ? t('login.gettingQr')
-                          : t('login.scanLogin')}
+                        : p.loginType === 'sms'
+                          ? t('login.smsLogin')
+                          : loading && qrFor === p.id
+                            ? t('login.gettingQr')
+                            : t('login.scanLogin')}
                     </button>
                   )}
                   {/* 红绿灯：绿 = 已授权在线，红 = 未连接 */}
@@ -372,6 +445,71 @@ export default function LoginSection({ platforms, accounts, onAccountChange }: L
             {error && (
               <p className="mt-2 text-center font-label-sm text-label-sm text-error">{error}</p>
             )}
+          </div>
+        </div>
+      )}
+
+      {smsFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="w-80 rounded-lg border border-outline-variant bg-surface-container p-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <PlatformLogo
+                  platform={smsFor}
+                  name={platforms.find((p) => p.id === smsFor)?.name ?? smsFor}
+                  icon={platforms.find((p) => p.id === smsFor)?.icon ?? 'cloud'}
+                  size="h-5 w-5"
+                  iconSize="text-base"
+                />
+                <p className="font-body-md text-body-md font-medium">
+                  {t('login.smsTitle')}
+                </p>
+              </div>
+              <button
+                onClick={() => setSmsFor(null)}
+                className="text-on-surface-variant transition-colors hover:text-on-surface"
+              >
+                <span className="material-symbols-outlined text-base">close</span>
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <input
+                type="tel"
+                value={smsPhone}
+                onChange={(e) => setSmsPhone(e.target.value)}
+                placeholder={t('login.phonePlaceholder')}
+                maxLength={11}
+                className="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md text-on-surface outline-none transition-colors placeholder:text-outline focus:border-primary"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={smsCode}
+                  onChange={(e) => setSmsCode(e.target.value)}
+                  placeholder={t('login.smsCodePlaceholder')}
+                  maxLength={6}
+                  className="min-w-0 flex-1 rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md text-on-surface outline-none transition-colors placeholder:text-outline focus:border-primary"
+                />
+                <button
+                  onClick={() => void sendSms()}
+                  disabled={smsSending}
+                  className="shrink-0 rounded-lg border border-outline-variant px-3 py-2 font-label-sm text-label-sm text-primary transition-colors hover:bg-surface-container-highest disabled:opacity-50"
+                >
+                  {smsSending ? t('login.sendCodeSending') : t('login.sendCode')}
+                </button>
+              </div>
+              {smsError && (
+                <p className="font-label-sm text-label-sm text-error">{smsError}</p>
+              )}
+              <button
+                onClick={() => void submitSms()}
+                disabled={smsSubmitting || !smsPhone.trim() || !smsCode.trim()}
+                className="w-full rounded-lg bg-primary px-4 py-2 font-label-md text-label-md font-medium text-on-primary transition-colors hover:bg-primary/85 disabled:opacity-50"
+              >
+                {smsSubmitting ? t('login.smsSubmitting') : t('login.smsSubmit')}
+              </button>
+            </div>
           </div>
         </div>
       )}

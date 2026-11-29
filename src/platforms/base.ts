@@ -61,9 +61,17 @@ export interface PlatformAdapter {
   removeSongsFromPlaylist(cookie: string, playlistId: string, songIds: string[]): Promise<void>
 
   /**
+   * OAuth 回调式网页登录准备（可选）：平台生成 PKCE 参数等一次性登录材料，
+   * 返回授权页完整 URL 与回调地址。主进程据此打开登录窗口并在导航到
+   * redirectUri 时提取授权码，再以授权码调用 webLoginSetup 换取完整凭证。
+   */
+  webLoginPrepare?(): Promise<{ url: string; redirectUri: string }>
+
+  /**
    * 网页登录完成回调（可选）：主进程从登录窗口 cookie 提取会话值后调用，
    * 平台据此补全其余凭证（如 Apple Music 抓取 developer token）并返回完整凭证串。
    * profile 为登录页面上顺带抓到的资料（可能为空），未实现时主进程直接以会话值作为凭证保存。
+   * OAuth 模式下会话值为授权码（Spotify 内部再与 PKCE verifier 合并换 token）。
    */
   webLoginSetup?(sessionValue: string, profile?: WebLoginProfile): Promise<string>
 
@@ -72,6 +80,12 @@ export interface PlatformAdapter {
    * 未实现时已有凭证原样保留。
    */
   withWebLoginProfile?(credential: string, profile: WebLoginProfile): string
+
+  /** 发送短信验证码（可选）：手机号短信登录平台实现 */
+  sendSmsCode?(phone: string): Promise<void>
+
+  /** 手机号 + 短信验证码登录（可选）：成功返回凭证串，由主进程统一落库 */
+  smsLogin?(phone: string, code: string): Promise<string>
 
   /**
    * 百科查询能力（可选）：歌手/专辑的搜索与详情原语。

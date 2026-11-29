@@ -579,7 +579,7 @@
 
 > QQ音乐风格结论：搜索条目 `genre` 数字实测恒为 `0`（晴天/青花瓷/双截棍均如此），不可用于风格判断。
 > 适配器当前直接映射 `item.genre`（结果恒为 undefined），**不再调用** `/song/genre` 接口——
-> 早期文档描述的「按 songid 查流派」路径已废弃（`/song/genre` 需登录且未接入，见第 6 节结论）。
+> 早期文档描述的「按 songid 查流派」路径已废弃（`/song/genre` 需登录且未接入，见第 8 节结论）。
 
 ---
 
@@ -1370,46 +1370,146 @@
 
 ---
 
-## 5. 项目字段映射（上游 → 领域模型）
+## 5. Spotify（📐 来源：官方 Web API，适配器自实现直调）
+
+> 接入方式：官方 Web API（`https://api.spotify.com/v1`），OAuth 2.0 Authorization Code + PKCE 桌面授权流。
+> 读/写端点与请求体均来自官方文档；登录流程已实现未真机实测，字段名来自官方响应规范。
+
+### 5.1 登录（OAuth 2.0 PKCE）
+
+- 无扫码接口：`createQrLogin`/`checkQrLogin` 直接抛错，走 OAuth 网页授权（主进程拦截 `redirectUri` 导航提取授权码）。
+- `webLoginPrepare` 生成 PKCE `code_verifier`（64 字符随机）与 `code_challenge`（SHA-256 base64url），授权页 `GET https://accounts.spotify.com/authorize`（参数 `client_id/response_type=code/redirect_uri/scope/code_challenge/code_challenge_method=S256`）。
+- `webLoginSetup(code)` → `POST https://accounts.spotify.com/api/token`（`grant_type=authorization_code` + `code_verifier`）→ `{ access_token, refresh_token, expires_in }`。
+- 凭证 = `{ accessToken, refreshToken, expiresAt }` 序列化串；access token 提前 60s 判过期自动刷新（`grant_type=refresh_token`），401 强制刷新重试一次，刷新后的新凭证经 keepAlive 交主进程持久化。
+- client id 为 `src/platforms/spotify/index.ts` 的 `CLIENT_ID` 占位常量（需 dashboard 注册替换）；回调 `http://127.0.0.1:8898/callback` 仅作导航匹配，无需真实可达。
+
+### 5.2 登录态与保活
+
+| 接口 | 说明 |
+|---|---|
+| `GET /v1/me` | 登录态校验；`id` → `PlatformAccount.userId`、`display_name` → `nickname`（缺失回退「Spotify 用户」）、`email` → `account`（scope `user-read-email`） |
+| 保活 | access token 过期时 refresh，凭证变化返回新凭证；refresh 失败（400 invalid_grant）判登录失效 |
+
+### 5.3 歌单与歌曲（读）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /v1/me/playlists?limit=50` | 分页经响应 `next` 游标（防御上限 220 页）。条目：`id`、`name`、`tracks.total`（歌曲数）、`images[0].url`（封面）、`external_urls.spotify`（webUrl）、`owner.id`（ownerId） |
+| `GET /v1/playlists/{id}/tracks?limit=100` | 分页经 `next`（防御上限 200 页）。条目 `track`：`id`、`name`、`artists[].name`、`album.name`、`album.images[0].url`、`duration_ms`、`external_ids.isrc`（**官方 ISRC**） |
+
+### 5.4 搜索
+
+| 接口 | 说明 |
+|---|---|
+| `GET /v1/search?q=<kw>&type=track&limit=<n>&offset=<m>` | **limit 上限 50**（适配器自动封顶）。响应 `tracks.items[]` 条目与 5.3 歌曲条目同构。429 抛 rate-limited，5xx/无状态码可重试，401 刷新后重试一次仍失败判认证失效。**ISRC 精确定位**：`q=isrc:XXXX` 可直达（`identifiers.isrc` 的用途） |
+
+### 5.5 歌单（写，均需 `playlist-modify-*` scope）
+
+| 接口 | 请求体 | 说明 |
+|---|---|---|
+| `POST /v1/me/playlists` | `{ name, public: false }` | 创建；响应 `id`（每用户上限 11000 歌单） |
+| `POST /v1/playlists/{id}/tracks` | `{ uris: ["spotify:track:<id>"] }` | 追加曲目，**每批 ≤100** |
+| `DELETE /v1/playlists/{id}/tracks` | `{ uris: [...] }` | 移除曲目，每批 ≤100 |
+| `PUT /v1/playlists/{id}` | `{ name }` | 重命名 |
+| `DELETE /v1/playlists/{id}/followers` | — | 删除（取消关注自己的歌单） |
+
+---
+
+## 6. 咪咕音乐（✅ 读接口实测 + 📐 写接口来源社区库清单）
+
+> 接入方式：H5 接口自实现。**搜索/歌单搜索/歌单歌曲为 2026-11-28 curl 实测样本**；
+> 登录（passport 动态密码）与写接口端点和参数来自社区库 `migu-api-enhanced` 源码，**待真机账号实测**。
+> 凭证为 pacmtoken：业务请求 Cookie 注入，上游经 Set-Cookie 轮换（适配器回读暂存、keepAlive 持久化）。
+
+### 6.1 登录（手机号 + 短信验证码，passport 通道）
+
+| 接口 | 说明 |
+|---|---|
+| `POST https://passport.migu.cn/password/publickey` | 取 RSA 公钥：`result.modulus` / `result.publicExponent`（十六进制），组 PEM 后 PKCS#1 加密 |
+| `GET https://passport.migu.cn/login/dynamicpassword` | 发送验证码。参数：`isAsync=true`、`msisdn=<RSA(手机号)>`、`captcha=`、`sourceID=220029`、`imgcodeType=2`、`fingerPrint/fingerPrintDetail=<随机32hex>`、`_=<ts>`；成功 `status=2000` |
+| `POST https://passport.migu.cn/authn/dynamicpassword` | 验证码登录。表单另含 `dynamicPassword=<RSA(验证码)>`、`securityCode=7619`；成功响应取 `result.token` |
+| `GET https://c.musicapp.migu.cn/user/h5/token-validate/v3.0?token=&type=2&sourceId=220029&activityId=MUSIC-WWW` | passport token → pacmtoken（经 Set-Cookie 下发；Cookie `idmpauth=true@passport.migu.cn`） |
+
+### 6.2 登录态与保活
+
+| 接口 | 说明 |
+|---|---|
+| `GET https://c.musicapp.migu.cn/mgateway/api/checkPacMtoken` | 登录态校验（header `pacmtoken`）；`code=000000` 有效 |
+| `GET https://app.c.nf.migu.cn/pc/user/h5/queryUserInfo/v1.0` | 昵称补充（Cookie `pacmtoken` + header `channel=014X031`）；字段未实测，宽松兼容 `nickname/nickName/userNickname/nick`，抓不到回退「咪咕用户」 |
+| 保活 | 校验 + 上游 Set-Cookie 轮换的新 pacmtoken 交还主进程持久化 |
+
+### 6.3 歌单与歌曲（读，✅ 2026-11-28 实测）
+
+| 接口 | 说明 |
+|---|---|
+| `GET https://app.c.nf.migu.cn/user/h5/my-music-list/v1.0?queryType=0&pageNo=&pageSize=50` | 需登录。条目结构未实测（社区接口），宽松兼容 `musicListId/playlistId/id` + `title/name` + `musicNum` + `img/originalImgUrl` |
+| `GET https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?pageNo=&pageSize=100&playlistId=` | ✅ 实测。`data.songList[]`：`contentId`（主 id）、`songId`、`songName`、`singerList[{id,name}]`、`album`、`albumId`、`duration`（**秒**）、`img1`（**相对路径**，拼 `https://d.musicapp.migu.cn`） |
+| `GET https://app.c.nf.migu.cn/bmw/search/music-list/v1.0?pageNo=&text=` | ✅ 实测。`data.items[].musicList`：`musicListId`、`title`、`originalImgUrl`、`musicNum`、`ownerId`/`ownerName` |
+
+### 6.4 搜索（✅ 2026-11-28 实测）
+
+| 接口 | 说明 |
+|---|---|
+| `GET https://app.c.nf.migu.cn/bmw/search/song/v1.0?pageNo=<n>&text=<kw>` | ✅ 实测。响应外层 `code=000000` 成功；`data.items[].song`：`contentId`、`songId`、`songName`、`singerList[{id,name,img}]`、`album`、`albumId`、`duration`（秒）、`img1/img2/img3`（相对路径）、`copyrightId`；分页经 `data.hasNext` |
+
+### 6.5 歌单（写，📐 社区库清单，待真机实测）
+
+| 接口 | 请求体 | 说明 |
+|---|---|---|
+| `POST /pc/open/api/music-list/add/v2.0` | `{ title, channel: '23', type: 'self_build' }` | 创建；响应 id 宽松解析 `data.id/musicListId` |
+| `POST /pc/user/api/add-music-list-song/v1.0` | `{ id: <playlistId>, contentIds: [<contentId>] }` | 追加曲目，每批 ≤100 |
+| `POST /pc/user/h5-import-musiclist/v1.0` | `{ title, channel: '23', id, songflag: '0' }` | 重命名（与删歌同端点，`songflag` 区分） |
+| `POST /pc/user/h5-import-musiclist/v1.0` | `{ channel: '23', songflag: '2', contentId, id }` | 移除歌曲（单曲调用，逐个删除） |
+| `GET /pc/v1.0/user/deleteMusicList.do?channel=23&id=` | — | 删除歌单 |
+
+---
+
+## 7. 项目字段映射（上游 → 领域模型）
 
 | 上游平台 | 上游字段 | 领域模型字段 |
 |---|---|---|
-| QQ音乐 / 网易云 / 酷狗 / Apple Music | `id` / `songid` / `mid` / `FileHash`(hash) / `catalogId` | `PlatformSong.id` |
-| QQ音乐 / 网易云 / 酷狗 / Apple Music | `name` / `title` / `songname` / `SongName` / `attributes.name` | `PlatformSong.title` |
-| QQ音乐 / 网易云 / 酷狗 / Apple Music | `singer[].name` / `ar[].name` / `SingerName` / `attributes.artistName` | `PlatformSong.artist` |
-| QQ音乐 / 网易云 / 酷狗 / Apple Music | `album.name` / `al.name` / `albuminfo.name` / `attributes.albumName` | `PlatformSong.album` |
+| QQ音乐 / 网易云 / 酷狗 / Apple Music / Spotify / 咪咕 | `id` / `songid` / `mid` / `FileHash`(hash) / `catalogId` / `id` / `contentId` | `PlatformSong.id` |
+| QQ音乐 / 网易云 / 酷狗 / Apple Music / Spotify / 咪咕 | `name` / `title` / `songname` / `SongName` / `attributes.name` / `name` / `songName` | `PlatformSong.title` |
+| QQ音乐 / 网易云 / 酷狗 / Apple Music / Spotify / 咪咕 | `singer[].name` / `ar[].name` / `SingerName` / `attributes.artistName` / `artists[].name` / `singerList[].name` | `PlatformSong.artist` |
+| QQ音乐 / 网易云 / 酷狗 / Apple Music / Spotify / 咪咕 | `album.name` / `al.name` / `albuminfo.name` / `attributes.albumName` / `album.name` / `album` | `PlatformSong.album` |
 | QQ音乐 | `album.picUrl`（搜索条目无此字段，用 `album.pmid` 拼图床 URL：`https://y.gtimg.cn/music/photo_new/T002R500x500M000{pmid}.jpg`） | `PlatformSong.coverUrl` |
 | 网易云 | `al.picUrl` | `PlatformSong.coverUrl` |
 | 酷狗 | `pic`/`cover`/`trans_param.union_cover`（`{size}` 占位符替换为具体尺寸；缺省按 hash 拼 imge.kugou.com 图床） | `PlatformSong.coverUrl` |
 | Apple Music | `attributes.artwork`（拼图 URL） | `PlatformSong.coverUrl` |
+| Spotify | `album.images[0].url` | `PlatformSong.coverUrl` |
+| 咪咕 | `img1`（**相对路径**，拼 `https://d.musicapp.migu.cn`；相对/绝对均兼容） | `PlatformSong.coverUrl` |
 | QQ音乐 / 网易云 | `interval`(秒) / `dt`(毫秒) | `PlatformSong.durationMs` |
 | 酷狗 | `timelen`（毫秒；微秒脏值需换算，>24h 置空） / `duration`(秒) | `PlatformSong.durationMs` |
 | Apple Music | `attributes.durationInMillis` | `PlatformSong.durationMs` |
+| Spotify | `duration_ms` | `PlatformSong.durationMs` |
+| 咪咕 | `duration`（**秒**，×1000 换算） | `PlatformSong.durationMs` |
 | QQ音乐 | `genre`（搜索条目恒为 0 → 实际恒 undefined；不调用 `/song/genre`） | `PlatformSong.genre` |
 | Apple Music | `attributes.genreNames[0]` | `PlatformSong.genre` |
-| （网易云 / 酷狗） | （上游不提供 genre 字段） | `PlatformSong.genre`（恒 undefined） |
+| （网易云 / 酷狗 / Spotify / 咪咕） | （上游不提供 genre 字段） | `PlatformSong.genre`（恒 undefined） |
 | Apple Music | 页面账号菜单 `[data-testid="account-menu-trigger"] .user__name`（✅ 实测抓取：Playwright 登录态 DOM，非 API；抓不到时回退固定文案） | `PlatformAccount.nickname` |
 | Apple Music | `/v1/me/storefront` `data[0].id`（地区码，非账号 ID） | `PlatformAccount.userId` |
 | Apple Music | 账户页 iframe `[data-test="settings-content-apple-id"]` 文本中的邮箱（✅ 实测抓取：Playwright 登录态 DOM，非 API；抓不到时 UI 回退 UID） | `PlatformAccount.account` |
 
-## 6. 字段结论与文档边界
+## 8. 字段结论与文档边界
 
 1. QQ音乐 `/search` 的 `item_song` 条目**携带 `genre` 字段但恒为 `0`**（晴天/青花瓷/双截棍均实测为 0），不可用于风格判断；适配器直接映射 `item.genre`（结果恒 undefined），`/song/genre` 不接入。
 2. QQ音乐搜索条目 `album` 对象**无 `picUrl`**，仅有 `pmid`，封面必须拼图床 URL。
-3. 网易云搜索与歌单详情条目均**无 `genre` 字段**（适配器虽解析 `item.genre`，上游不返回故恒为 undefined）；酷狗同样无 genre 字段；四平台中仅 Apple Music 提供 `genreNames`。
+3. 网易云搜索与歌单详情条目均**无 `genre` 字段**（适配器虽解析 `item.genre`，上游不返回故恒为 undefined）；酷狗/Spotify/咪咕同样无 genre 字段；六平台中仅 Apple Music 提供 `genreNames`。
 4. 需登录接口未登录时，QQ音乐 SDK 返回 `{ code: 401, kind, errorKey, message, retryable }` 格式（`/user/*` 部分路由只返回 `{ code: 401, message }`）。
 5. 酷狗（库模式）：歌单条目 `type` 实测 0=自建/系统收藏夹、1=收藏他人歌单，`is_mine` 恒为 0；搜索条目标题带 `<em>` 高亮标签需剥离；云歌单条目 `timelen` 存在微秒级脏值；写接口字段要求（fileid 删歌、`名称|hash|album_id|mixsongid` 加歌、rename 带 total_ver）均来自官方库实践。
 6. Apple Music：读接口官方主机可用；写接口（含删除）必须走 `amp-api.music.apple.com`（删除在官方主机固定 401）；官方 API 无「移除歌曲」端点；资料库歌单列表无歌曲数；catalog search limit 上限 25。
+7. Spotify：官方 API 无需逆向，端点与字段以官方文档为准；搜索 limit 上限 50、加/删歌 uris 每批 ≤100；歌曲带官方 ISRC（六平台唯一）；登录为 OAuth PKCE 标准流，client id 需 dashboard 注册（`CLIENT_ID` 占位常量待替换），中国区账号不可用。
+8. 咪咕：读接口（搜索/歌单搜索/歌单歌曲）为 2026-11-28 curl 实测；写接口与登录端点和参数来自社区库 `migu-api-enhanced` 源码，**待真机账号实测**（我的歌单条目结构、queryUserInfo 昵称字段、建单响应 id 字段均为宽松兼容解析）；封面 `img1` 为相对路径需拼 CDN 域名；时长单位为秒。
 
 **文档边界**：字段表覆盖适配器实际读取与映射的字段，上游响应可能携带更多未使用字段；写入类接口未收录真实响应样例（日志只记录调用元信息，不含完整出入参）。网易云 `trackIds[]` 元素中 `sc`/`f`/`sr`/`dpr`/`tr`/`lr` 为上游未公开文档的内部字段，适配器不读取。
 
 ---
 
-## 7. 唯一性标识调研与本地歌单持久化
+## 9. 唯一性标识调研与本地歌单持久化
 
 > 本节说明「如何判定同一首歌/同一个歌单」的字段来源，以及平台歌单导出为本地歌单时实际落库的范围。标注沿用 ✅/📐：✅ 为实测抓取，📐 为 SDK/源码示意（值仅示意，字段层级来自源码）。
 
-### 7.1 歌单机读
+### 9.1 歌单机读
 
 | 平台 | 歌单主键（`PlatformPlaylist.id`） | 额外定位字段 | 证据 |
 |---|---|---|---|
@@ -1417,8 +1517,10 @@
 | QQ音乐 | `tid` 优先，回退 `id` | `uin` → `ownerId`；`dirId` 仅用于过滤收藏夹 | 📐 SDK 源码，见第 1 章 |
 | 酷狗 | `listid` 优先，回退 `id` | `encode_gcid`/`gcid`、`list_create_gid`/`global_collection_id`、`from_listid`/`list_create_listid`（specialid）、`type`、`total_ver`、`list_create_userid` | ✅ 分享 URL 与 type 语义实测，见第 3 章 |
 | Apple Music | 资料库条目 `id`（`pl.u-` 自建 / `pl.` 官方） | `webUrl` 按前缀区分；官方 API 无账号资料接口，`userId` 是 storefront 地区码，非歌单归属 id | 📐 社区 Web API 源码，见第 4 章 |
+| Spotify | 歌单 `id` | `owner.id` → `ownerId`；`external_urls.spotify` → `webUrl` | 📐 官方 Web API，见第 5 章 |
+| 咪咕 | `musicListId`（我的歌单条目，未实测，宽松兼容 `playlistId/id`） | `ownerId`/`userId` → `ownerId` | 📐 社区库清单，见第 6 章 |
 
-### 7.2 歌曲级
+### 9.2 歌曲级
 
 | 平台 | 主 id（`PlatformSong.id`） | 次级唯一标识（`PlatformSong.identifiers`） | 证据 |
 |---|---|---|---|
@@ -1426,10 +1528,12 @@
 | QQ音乐 | `songid` / `id` / `songmid` 优先序 | `mid`/`songmid` → `songMid`；`singer[].mid` → `singerIds`；`album.id` → `albumId`；`album.mid`/`albummid` → `albumMid` | ✅ `/search` 响应实测；歌单详情映射 📐 |
 | 酷狗 | `hash`（统一小写，歌单/搜索来源不同字段名） | 云歌单 `fileid` → `fileId`（删歌必需）；`mixsongid` → `mixSongId`、`album_id` → `albumId`（加歌必需，之前只在内存 `songMeta` 中） | 📐 库模式源码 + ✅ 写接口字段实测 |
 | Apple Music | `playParams.catalogId` 优先，回退条目 `id` | 条目 `id` → `librarySongId`（catalogId 存在时保留）；`playParams.albumId` → `albumId` | 📐 社区 Web API 源码 |
+| Spotify | 歌曲 `id` | **`external_ids.isrc` → `isrc`**（官方 ISRC，同步到 Spotify 可用 `isrc:` 精确搜索）；`album.id` → `albumId`；`artists[].id` → `singerIds` | 📐 官方 Web API，见第 5 章 |
+| 咪咕 | `contentId` 优先，回退 `songId` | `albumId` → `albumId`；`singerList[].id` → `singerIds` | ✅ 搜索/歌单歌曲实测，见第 6 章 |
 
-**ISRC**：四个平台的当前适配器/文档都不提供 ISRC，代码注释明确「国内平台 API 不暴露」，因此模型与本地表均不预留该字段；上游一旦提供再按同一路径补入 `identifiers`。
+**ISRC**：国内平台（网易云/QQ/酷狗/咪咕）适配器均不提供 ISRC（代码注释明确「国内平台 API 不暴露」）；**Spotify 官方字段提供**（`identifiers.isrc`），模型已预留 `isrc` 字段，其余平台一旦上游提供再按同一路径补入 `identifiers`。
 
-### 7.3 本地歌单落库范围
+### 9.3 本地歌单落库范围
 
 - `local_playlists`：`source_platform` + `source_playlist_id` 复合定位来源；`source_web_url` / `source_app_url` / `source_owner_id` 保留可跳转/归属信息；平台专有字段以 `extra_ids` JSON 保存（酷狗 gcid/global_collection_id/specialid/type/total_ver）。
 - `local_playlist_songs`：`source_platform` + `source_song_id` 保留平台主 id；`identifiers` JSON 保存上表全部次级标识（白名单字段，未知 key 被丢弃）；`cover_url` 保存歌曲封面。
@@ -1439,11 +1543,11 @@
 
 ---
 
-## 8. 实体面板接口（歌手歌曲 / 专辑曲目）
+## 10. 实体面板接口（歌手歌曲 / 专辑曲目）
 
 > 点击歌手名显示歌手歌曲清单、点击专辑名显示发行时间与专辑曲目清单（支持网易云 + QQ + 酷狗；百科正文与 Wikipedia 兜底已按需求移除）。全部平台接口已经真实链路实测（`LIVE_VERIFY=1 npx vitest run tests/live`，2026-11-27，酷狗为匿名设备指纹调用）；字段样本固化在 `tests/platforms/encyclopediaPlatforms.test.ts`；标注沿用 ✅（实测抓取）/📐（源码示意）约定。
 
-### 8.1 歌手（→ `EncyclopediaContent.songs` 热门歌曲清单）
+### 10.1 歌手（→ `EncyclopediaContent.songs` 热门歌曲清单）
 
 | 平台 | 搜索接口 | 搜索条目字段（→ `EncyclopediaCandidate`） | 歌曲清单接口 | 清单字段 | 证据 |
 |---|---|---|---|---|---|
@@ -1451,7 +1555,7 @@
 | 网易云 | `cloudsearch` `type=100` | `body.result.artists[]`：`id`/`name`/`alias[]`/`picUrl` | `artists`（`/api/v1/artist/{id}`，weapi） | **`body.hotSongs[]`**（50 首热门，track 形条目）+ `body.artist`（name/cover） | ✅ 实测（2026-11-27） |
 | 酷狗 | `search type=author`（`/v1/search/author`，android 加密 + 设备指纹即可） | **大写驼峰键** `AuthorId`/`AuthorName`/`Avatar`（+`FansNum` 热度）→ id/name/picUrl/followerCount | `artist_audios`（`/kmr/v1/audio_group/author`，POST；cookie 里的 `KUGOU_API_MID` 是**设备指纹**非登录态） | 顶层 `data` 直接是歌曲数组：`audio_id`/`hash`/`audio_name`/`author_name`/`album_name`/`timelength`（毫秒） | ✅ 实测（2026-11-27，匿名设备指纹，周杰伦样本） |
 
-### 8.2 专辑（→ `EncyclopediaContent.songs` 曲目 + `releaseDate`）
+### 10.2 专辑（→ `EncyclopediaContent.songs` 曲目 + `releaseDate`）
 
 | 平台 | 搜索接口 | 搜索条目字段 | 曲目与发行时间来源 | 证据 |
 |---|---|---|---|---|
@@ -1459,13 +1563,13 @@
 | 网易云 | `cloudsearch` `type=10` | `body.result.albums[]`：`id`/`name`/`picUrl`/`artist.name` | `album`（`/api/v1/album/{id}`，weapi）：**`body.songs[]`** 曲目 + **`body.album.publishTime`**（毫秒时间戳）+ `picUrl` | ✅ 实测（2026-11-27） |
 | 酷狗 | `search type=album`（`/v1/search/album`，android 加密 + 设备指纹即可） | **全小写键** `albumid`/`albumname`/`singer`（歌手名字符串）/`img`/`publish_time` → id/name/singer/picUrl | `album_detail`（`/kmr/v2/albums`：`data[0].publish_date`/`album_name`/`sizable_cover`）+ `album_songs`（`/v1/album_audio/lite`：`data.songs[]`）并行；曲目条目同歌手清单形态 | ✅ 实测（2026-11-27，匿名设备指纹，叶惠美样本） |
 
-### 8.3 语义约定
+### 10.3 语义约定
 
 - 直达 id 按平台区分形态：QQ 专辑详情只认 `albummid`（搜索候选 id 即 albummid），网易云用数字 id；`EncyclopediaQuery` 同时携带 `albumId`/`albumMid`，由主进程服务按平台选取，适配器不再各自解释。QQ 专辑曲目经专辑名搜索定位，`PlatformEncyclopedia.detail` 需携带实体名（`detail(kind, id, name)`）。
 - 凭证：登录凭证始终注入（`getCredential`，有登录态传登录 cookie、未登录传空串）；酷狗 `buildCookie` 合并设备指纹（`KUGOU_API_GUID/MID/DEV`），读接口实测匿名（仅设备指纹）即可用。
 - 纠偏映射 `encyclopedia_entity_mappings`（迁移 v12）以 `(platform, kind, name)` 为键存实体 canonical id；候选 id 与详情 id 同形态，确认后直达无需再搜索。
 
-### 8.4 歌曲详情补充（歌词 / 发行时间 / 平台跳转）
+### 10.4 歌曲详情补充（歌词 / 发行时间 / 平台跳转）
 
 | 平台 | 歌词接口 | 发行时间来源 | 平台跳转 | 证据 |
 |---|---|---|---|---|

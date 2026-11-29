@@ -48,7 +48,9 @@ src/
 │   ├── netease/   # 网易云音乐（NeteaseCloudMusicApi）
 │   ├── qqmusic/   # QQ 音乐（qq-music-api Node 模式）
 │   ├── kugou/     # 酷狗音乐（kugoumusicapi 库模式）
-│   └── applemusic/# Apple Music（社区路径 Web API）
+│   ├── applemusic/# Apple Music（社区路径 Web API）
+│   ├── spotify/   # Spotify（官方 Web API + OAuth PKCE）
+│   └── migu/      # 咪咕音乐（H5 接口 + 短信验证码登录，含 rsa.ts）
 ├── main/          # Electron 主进程：IPC、数据库、凭证、平台注册、日志、更新
 ├── preload/       # 预加载脚本：安全的 contextBridge API（CJS 输出）
 └── renderer/      # React UI（i18n 中英双语）
@@ -80,12 +82,14 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 - **QQ音乐**：`@yakult-green-tea/qq-music-api` **Node 模式**（主进程加载包根模块启动内置 Koa 服务，含 MQTT，动态空闲端口，handler 转发 127.0.0.1:端口）；serverless 模式不支持 qqmusic 通道；`/login/qr/*`（key/create/check）为 **GET**（Node 模式 POST 会 405）；三通道扫码（qqmusic/wechat/qq）；`QQ_SESSION_SECRET` 与会话文件持久化到 userData；写操作每批 ≤100；`webUrl`（y.qq.com）与 `appUrl`（qqmusic://）；genre 字段上游恒 0，映射为 undefined，不调用 `/song/genre`
 - **酷狗**：`kugoumusicapi` **库模式**（createRequire 直调扁平函数，不启动 HTTP 服务）；token 与设备指纹（guid/mid/dev/dfid）绑定，持久化到 `userData/kugou-device.json`，删除后登录失效；歌单过滤 `type=1`（收藏他人），`is_mine` 恒 0 不可用；歌曲拉取双路径（自建走云歌单 listid、收藏走公开歌单 global_collection_id，空则回退）；搜索 `v2/search/song` 的 `data.lists` 为 flat 歌曲数组（兼容嵌套协议），`error_code=1002` 判为限流；加歌 `名称|hash|album_id|mixsongid`、删歌按 fileid；标题 `<em>` 高亮需剥离，`timelen` 微秒脏值需换算
 - **Apple Music**：社区路径（网页前端 developer token `iss=AMPWebPlay` + 登录 cookie 的 `media-user-token`）；读接口 `api.music.apple.com`，写接口必须 `amp-api.music.apple.com`（删除在官方主机固定 401）；无「移除歌曲」端点（UI 隐藏）；建单/加曲单次上限 100、分批写入，新建歌单 404 时 1.5s 重试一次；catalog search limit ≤25，搜索词把 ` - ` 替换为空格；官方 API 无用户资料接口，`userId` 为 storefront 地区码；网页登录 cookie 到手即落最小凭证并广播 `pending: true` 临时登录态，昵称（`profileSelector`）与账户页 Apple ID 邮箱（`accountProbe`）在隐藏窗口后台串行补全后经 `accounts:changed` 刷新；邮箱属 PII，仅存本地加密凭证，日志不记录
+- **Spotify**：官方 Web API 自实现（无第三方库）。登录为 OAuth 2.0 Authorization Code + PKCE 桌面标准流（`webLoginPrepare` 生成 verifier/challenge → 主进程 `beginOAuthLogin` 拦截 `redirectUri` 导航提取授权码 → `webLoginSetup` 换 token）；client id 为 `src/platforms/spotify/index.ts` 的 `CLIENT_ID` 常量（需去 dashboard 注册替换），回调 `http://127.0.0.1:8898/callback` 无需真实可达；scope 含读写歌单 + 读邮箱。凭证 JSON 含 access/refresh token 与过期时间，access token 过期自动刷新（提前 60s 判定），401 强制刷新重试一次；刷新后的新凭证经 keepAlive 持久化。歌曲带官方 ISRC（`external_ids.isrc` → `identifiers.isrc`），搜索 `GET /v1/search?type=track`（limit 上限 50 已夹取）、建单 `POST /v1/me/playlists`（上限 11000 歌单）、加/删歌 `POST/DELETE /v1/playlists/{id}/tracks`（uris 批量 ≤100）、删单 = 取消关注。429 判限流，其余错误带状态码供可重试分类；中国区账号不可用，需可访问 spotify.com 的网络环境
+- **咪咕音乐**：H5 接口自实现（端点与参数来自社区库接口清单 + 实测响应样本）。登录为手机号 + 短信验证码（`loginType: 'sms'`，渲染层新增表单弹窗；passport 动态密码通道，手机号/验证码经 RSA PKCS#1 加密表单——公钥来自 `POST passport.migu.cn/password/publickey` 的 hex modulus/exponent，`migu/rsa.ts` 组 PEM 后用 node:crypto 加密）；passport token 经 `token-validate` 换 pacmtoken（Set-Cookie 回读）。凭证即 pacmtoken 字符串，业务请求 Cookie 注入、上游经 Set-Cookie 轮换新 token（适配器回读暂存，keepAlive 交还主进程持久化）。读接口实测：搜索 `/bmw/search/song/v1.0`（`data.items[].song`）、歌单歌曲 `/MIGUM3.0/resource/playlist/song/v2.0`（`data.songList`）、我的歌单 `/user/h5/my-music-list/v1.0`；写接口（建单 `/pc/open/api/music-list/add/v2.0`、加歌 `/pc/user/api/add-music-list-song/v1.0`、改名/删歌 `/pc/user/h5-import-musiclist/v1.0`、删单 `deleteMusicList.do`）来自社区库清单，**待真机账号实测**；登录态校验走 `mgateway/api/checkPacMtoken`，昵称经 `queryUserInfo` 宽松解析（抓不到回退「咪咕用户」）；封面相对路径拼 `d.musicapp.migu.cn`，时长秒→毫秒
 
 ### 3.4 歌单、缓存与数据层
 - 歌单管理：重命名（内联编辑）、删除（两步确认）、增删歌曲，`capabilities.write` 平台才显示管理操作；本地歌单库（事务化整单替换/追加/按位删除重排，无需登录）；导入 m3u/m3u8/csv/txt/lrc/json（5MB 上限、去 BOM），导出 m3u/csv；平台与本地歌单列表共用唯一模板 `PlaylistList.tsx`（行结构、封面 / 单行名称 / 歌曲数、来源平台 logo、选中配色、错峰入场动效与行内重命名都在模板内），样式常量在 `playlistRowStyles.ts`、长文本在 `MarqueeText.tsx`，调用方只传数据与回调；平台标识在所有区域只显示 `PlatformLogo`，平台名称仅保留在 `title`/`alt`、右键菜单文字描述与必要说明文案中（平台切换、账号卡片、同步目标、文本导入、同步历史、扫码弹窗统一；右键菜单文案保持原样）
 - 歌曲列表 `SongList.tsx`：`showHeader` 开启时渲染「# / 歌名 / 歌手 / 专辑 / 时长」固定表头（列宽与数据行对齐、整列缺失同步隐藏、行尾操作列等宽占位）；封面缺失回退音符图标；超长文本 marquee 裁剪；`selectable` 可选开启鼠标多选（无复选框：点击行切换选中、Shift 点选锚点到当前行整段连选、按下拖动超 5px 后按经过行整段框选并抑制一次 click；选中高亮与歌单列表一致用 `transition-colors` 渐变），列头在选中后切换为「已选 N 首 / 全选 / 取消选择 / 删除所选」文字工具条，一次 IPC 批量删除；平台歌单按 `removeSongs` 能力置灰并悬浮显示原因，本地歌单按 position 批量删除后同步重排序号；搜索结果与同步历史不开多选
-- 歌单选择：`usePlaylistMultiSelect.ts` 统一实现拖拽框选（5px 阈值、锚点→当前行）、Cmd/Ctrl+单击切换，已选计数/清除用 `PlaylistSelectionStatus.tsx`；右键菜单由 `buildPlaylistMenu.tsx` 统一构造公共项（重命名/同步到/导出/删除），「新建歌单」仅列表空白区右键显示（行右键 stopPropagation 不显示），平台专属项（打开链接）走 `extraItems`，「同步到本地」经 `localSync` 参数排在所有平台目标之前（应用 logo，单选弹目标选择、多选逐个保存为新本地歌单），删除确认统一 `PlaylistDeleteDialog.tsx`，本地按平台同等对待；菜单渲染仍用 `ContextMenu.tsx`；新建歌单内联表单在 `PlaylistList.tsx` 统一渲染，本地不再有右上角独立新建按钮，平台新建通过 `platform:playlist-create` 调适配器（四平台均实现），本地走 `local-playlist:create`（portal 挂载、视口翻转定位、键盘导航、滚动/resize 关闭、role/aria）；多选支持「同步到」各平台与「同步到本地」，单选另含重命名/应用打开/浏览器打开（scheme 白名单 http/https/orpheus/qqmusic）；本地歌单列表右键复用同一菜单，含重命名、按目标歌单同步到（已登录且可写平台）、导出 m3u/csv、删除（两步确认），无歌曲时同步/导出项禁用，同步中或待确认时同步项禁用
-- 添加歌曲搜索：`page` 参数贯通适配器和 IPC，四平台分页映射（酷狗 page/pagesize、QQ page 单页 20、网易云 offset=(page-1)*limit、Apple catalog offset）；渲染层单页 20 条，`LoadMoreSentinel` 提前 200px 预取；按钮三态（添加 / 添加中 / 已添加禁用）；面板失焦收起；`SongSearchResults` 在平台歌单与本地歌单两处复用；歌单卡片歌曲数增删后就地 ±1
+- 歌单选择：`usePlaylistMultiSelect.ts` 统一实现拖拽框选（5px 阈值、锚点→当前行）、Cmd/Ctrl+单击切换，已选计数/清除用 `PlaylistSelectionStatus.tsx`；右键菜单由 `buildPlaylistMenu.tsx` 统一构造公共项（重命名/同步到/导出/删除），「新建歌单」仅列表空白区右键显示（行右键 stopPropagation 不显示），平台专属项（打开链接）走 `extraItems`，「同步到本地」经 `localSync` 参数排在所有平台目标之前（应用 logo，单选弹目标选择、多选逐个保存为新本地歌单），删除确认统一 `PlaylistDeleteDialog.tsx`，本地按平台同等对待；菜单渲染仍用 `ContextMenu.tsx`；新建歌单内联表单在 `PlaylistList.tsx` 统一渲染，本地不再有右上角独立新建按钮，平台新建通过 `platform:playlist-create` 调适配器（六平台均实现），本地走 `local-playlist:create`（portal 挂载、视口翻转定位、键盘导航、滚动/resize 关闭、role/aria）；多选支持「同步到」各平台与「同步到本地」，单选另含重命名/应用打开/浏览器打开（scheme 白名单 http/https/orpheus/qqmusic）；本地歌单列表右键复用同一菜单，含重命名、按目标歌单同步到（已登录且可写平台）、导出 m3u/csv、删除（两步确认），无歌曲时同步/导出项禁用，同步中或待确认时同步项禁用
+- 添加歌曲搜索：`page` 参数贯通适配器和 IPC，六平台分页映射（酷狗 page/pagesize、QQ page 单页 20、网易云 offset=(page-1)*limit、Apple catalog offset、Spotify offset、咪咕 pageNo）；渲染层单页 20 条，`LoadMoreSentinel` 提前 200px 预取；按钮三态（添加 / 添加中 / 已添加禁用）；面板失焦收起；`SongSearchResults` 在平台歌单与本地歌单两处复用；歌单卡片歌曲数增删后就地 ±1
 - 异常与加载：所有异常统一走 `renderer/src/utils/notifyError.ts` 右上角 toast（平台中文文案作详情、代码性报错过滤为通用标题），无组件内联错误条；歌单列表/歌曲拉取 30s 超时；超 3s 文案切「网络较慢，正在获取中…」并保持转圈，loading 区域居中
 - 数据库：正式版 `userData/app.db`、开发版 `userData/dev/app.db`（由 `src/main/appPaths.ts` 在 ready 前隔离，`PLAYLIST_USER_DATA_DIR` 可覆盖；WAL），十二张表——`sync_tasks`（同步历史，逐首明细存 `detail`）、`app_settings`、`song_mappings`（人工确认优先）、`playlist_cache`、`playlist_song_cache`、`playlist_song_meta`、`playlist_cache_schema`（按 platform 隔离 scope）、`local_playlists`、`local_playlist_songs`、`local_playlist_sources`（本地歌单 ↔ 平台歌单多来源）、`encyclopedia_entity_mappings`（百科纠偏「名字 → 实体 id」映射，`(platform, kind, name)` 唯一）、`schema_migrations`。本地歌单扩展：`local_playlists` 存 `source_platform` / `source_playlist_id` / 链接 / `owner_id` / `extra_ids` JSON（酷狗 gcid 等）/ `cover_url` / `cover_source`；`local_playlist_songs` 存 `source_platform` / `source_song_id` / `identifiers` JSON（平台次级唯一 id）/ `cover_url`，另有 `(source_platform, source_playlist_id)` 与 `(playlist_id, source_platform, source_song_id)` 索引；`local_playlist_sources` 主键 `(playlist_id, platform, source_playlist_id)`，存链接/ownerId/extra_ids/cover_url/last_synced_at 并有 `(platform, source_playlist_id)` 唯一索引（一个平台歌单只归属一个本地歌单，一对多而非多对多）
 - 迁移：`main/migrations.ts` 当前为发布前基线 `version=6` + v7（本地歌单来源/唯一标识列与索引）+ v8（封面列）+ v9（多来源关系表 + 存量回填）+ v10（平台歌单唯一归属约束与重复来源清理）+ v11（`sync_tasks.source_local_playlist_id`，本地歌单 → 平台同步的来源记录）+ v12（`encyclopedia_entity_mappings` 百科纠偏映射表）+ v13（`playlist_song_cache.identifiers` 列，百科歌词/发行时间定位；列补丁均包在 `tableExists` 检查内，全新库跳过由 Store 最新 DDL 建表）；`runMigrations` 在 `getDatabase()` 中先于所有 Store 建表；后续 `MIGRATIONS` 只追加（version ≥ 14）、不修改、不删除
@@ -95,7 +99,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 - 平台歌单导出到本地：右键「保存到本地歌单」弹出选择层，可新建或合并到已有本地歌单；IPC `local-playlist:import-platform` 经 `localPlaylistImportService` 复用适配器 `getPlaylistSongs` 全量拉取（30s 超时、上限 10000 首），`syncPlatformPlaylistToLocal` 按「平台 + 歌单 id」查来源关系：命中则按来源歌曲 id 增量更新/追加（不删除上游已移除的歌），未命中才建单；把 `PlatformSong.id` 与 `PlatformSong.identifiers` 一并落库；写入后广播 `local-playlist:changed`，本地歌单面板自动刷新。字段白名单校验在 `localPlaylistService`，未知 key 丢弃。关系为**本地 1 → 平台多**：同一平台歌单只归属一个本地歌单，重复登记改派；v10 唯一索引保证约束。反向（本地歌单 → 平台）同步建单成功后经 `registerLocalPlaylistSyncTarget` → `localPlaylists.linkSyncTarget` 登记关系（只写关系表，不改本地歌单的来源/封面列）并广播 `local-playlist:changed` 点亮平台 logo；来源本地歌单 id 随 `SyncTaskRecord.sourceLocalPlaylistId`（`sync_tasks` 列，迁移 v11）持久化，重启续写完成时同样登记
 - 本地歌单封面：`cover_url` / `cover_source` 只接受 https（service 层校验），导入复制平台歌单/歌曲封面，手工歌单首次添加带封面歌曲后派生；存量导入歌单在读取时从 `playlistCache` 惰性回填：歌单封面在 `listLocalPlaylists` 按来源歌单 id，歌曲封面在 `getLocalPlaylistSongs` 按缓存顺序/来源歌曲 id，只填空行，不发网络请求。渲染统一 `CoverImage.tsx`（https 兜底、加载失败回退图标、URL 变化重置），平台歌单/歌曲/候选卡片/本地歌单共用
 - 实体面板（原百科面板）：`SongList` 中歌名/歌手名/专辑名可点（hover 品牌绿下划线），点击弹出 `EncyclopediaPopover`（锚点定位 + 点外部/Esc 关闭，沿用 ContextMenu 模式）。歌名点击为「歌曲详情卡」：封面/时长/歌手/专辑/来源平台本地即时渲染，经 `song-detail:lookup` → 主进程 `songDetailService`（LRU + 单飞 + 令牌桶，失败静默返回 null）异步补充歌词（LRC 剥离时间戳、预览 6 行展开收起）、发行时间与「在平台打开」跳转；**歌手点击显示歌手歌曲清单、专辑点击显示发行时间与专辑曲目清单（已按需求移除百科正文与 Wikipedia 兜底）**。歌手/专辑点击走 `encyclopedia:lookup` → 主进程 `encyclopediaService` 编排「纠偏映射 → 搜索 → 消歧打分 → 详情」，支持网易云 + QQ + 酷狗（adapter 可选原语 `encyclopedia.search/detail`、`songDetail.detail`；QQ 歌手歌曲走 `/singer/songs?mid=`、专辑曲目走「专辑名搜索 + 精确过滤 + mid 去重」、歌词走 `/getLyric?songmid=`；网易云歌手歌曲走 `artists` 模块 `body.hotSongs`、专辑曲目走 `album` 模块 `body.songs`+`publishTime`、歌词走 `body.lrc.lyric`；酷狗 android 加密 + 设备指纹即可读（`KUGOU_API_MID` 是设备指纹非登录态，登录凭证经 `getCredential` 注入、有登录态传登录 cookie）：歌手歌曲走 `artist_audios`（`data` 直接数组、条目 `audio_name`/`author_name`/`timelength`）、专辑走 `album_detail`（`data[0].publish_date`）+`album_songs`（`data.songs`）、搜索走 `search type=author/album`（歌手条目大写驼峰 `AuthorId`/`AuthorName`/`Avatar`、专辑条目全小写 `albumid`/`albumname`/`singer`）——✅ 匿名设备指纹实测；歌词接口需歌词 id+accesskey 无来源故仅提供平台跳转；发行时间归一化在 `platforms/releaseDate.ts`）。同名消歧：`rankCandidates` 打分（精确全名 100 > 前缀 60 > 子串 40，opencc 简繁归一、别名双向、流派/热度弱信号），唯一精确命中直达、多候选面板内点选；用户点选写入 `encyclopedia_entity_mappings`（迁移 v12，`(platform, kind, name)` 唯一）并回写本地歌曲 `identifiers.singerIds`（`local-playlist:update-song-identifiers`，白名单校验）下次直达；「不对？换一个」经 `forceSearch` 重查候选。服务内 LRU（forceSearch 独立键）+ 单飞 + 按平台令牌桶（容量 10 / 500ms），全程失败静默降级空态。平台歌曲适配器补 `identifiers.singerIds`（网易 `ar[].id`、QQ `singer[].mid`）供 id 直达；本地歌单多来源歌曲按歌曲来源平台解析面板目标（`encyclopediaPlatformOf`）
-- 唯一性标识调研结论见 `docs/platform-api-fields.md` 第 7 节：四平台歌单主键与次级 id 逐项列出来源，ISRC 国内平台均不提供故不预留；跨平台匹配仍以「标题 + 歌手归一化」为代理金标准，次级 id 用于同平台回写定位、版本/翻唱区分与候选排序，不把不同平台主 id 当作全局 id；凭证与 QQ 会话文件保持文件存储，不进 SQLite
+- 唯一性标识调研结论见 `docs/platform-api-fields.md` 第 9 节：六平台歌单主键与次级 id 逐项列出来源，ISRC 国内平台均不提供、**Spotify 官方字段提供（`identifiers.isrc`，同步到 Spotify 时可用 `isrc:` 精确搜索）**；跨平台匹配仍以「标题 + 歌手归一化」为代理金标准，次级 id 用于同平台回写定位、版本/翻唱区分与候选排序，不把不同平台主 id 当作全局 id；凭证与 QQ 会话文件保持文件存储，不进 SQLite
 
 ### 3.5 桌面体验与设置
 - 桌面能力：单实例锁与二次启动聚焦、窗口状态记忆（防抖 500ms 保存、跨显示器校验）、应用菜单（中英随语言重建）、开机启动真实设置、系统通知（仅窗口失焦、四类事件）、崩溃恢复对话框与重启、版本号显示、自动更新
@@ -106,10 +110,10 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 - i18n：自研轻量类型安全方案（`renderer/src/i18n/translations.ts`，en-US 以 `Record<TranslationKey, string>` 强制键一致）；语言偏好存 SQLite，非法值回退 zh-CN；同步失败/解析失败按稳定 reason 码翻译。首帧用 preload `settings:initial` 同步快照取语言/主题，缺键回退中文文案；避免异步恢复导致 key 或深色闪烁
 - 视图切换：已访问视图保持挂载、`display:none` 隐藏，切回不重新挂载、不重复 IPC；歌单页 `visible` prop 在隐藏时暂停轮询；去掉 0.3s 整页入场动画。拉伸窗口原生底色与 CSS 表面色一致，长列表行改为悬浮时测量一次（不再每行常驻 `ResizeObserver`）
 - 安全：渲染层 `sandbox: true`、`contextIsolation: true`，通信仅走 preload 白名单；打包环境由 `main/security.ts` 注入 CSP 与 nosniff；`core/logging/redact.ts` 递归脱敏
-- 日志：主进程统一落 `userData/logs/`，按天分文件 `app-YYYY-MM-DD.log`；error 级别单独落 `error-YYYY-MM-DD.log`（app 文件排除 error，生产/开发均生效，`FileLogTransport` 的 `levels` 选项过滤，渲染进程日志经 IPC 校验后与主进程同落）。请求失败统一走 `core/logging/httpError.ts` 的 `logHttpError`：开发模式记录完整出入参（请求头/入参 body/出参 body，敏感字段沿用脱敏、正文超 8KB 截断），生产仅 method/url/status/durationMs 精简信息；覆盖四平台适配器与主进程 axios（安装包下载、代理连通性测试）
+- 日志：主进程统一落 `userData/logs/`，按天分文件 `app-YYYY-MM-DD.log`；error 级别单独落 `error-YYYY-MM-DD.log`（app 文件排除 error，生产/开发均生效，`FileLogTransport` 的 `levels` 选项过滤，渲染进程日志经 IPC 校验后与主进程同落）。请求失败统一走 `core/logging/httpError.ts` 的 `logHttpError`：开发模式记录完整出入参（请求头/入参 body/出参 body，敏感字段沿用脱敏、正文超 8KB 截断），生产仅 method/url/status/durationMs 精简信息；覆盖六平台适配器与主进程 axios（安装包下载、代理连通性测试）
 
 ### 3.6 产品介绍页
-- `site/` 为零依赖静态站点（HTML / CSS / JS + `assets/` 平台 logo 与真实截图），介绍产品定位、六项能力、三步流程、四平台矩阵、下载与常见问题；产品截图来自 v0.1.1 实际运行界面（`site/assets/screenshots/`，示例歌单为本地演示数据），不使用设计稿；favicon 与页头页脚品牌标记复用 `build/icon.svg` 的应用图标，不另设站点标识；页面下载入口固定指向 `releases/latest`，不随版本改动
+- `site/` 为零依赖静态站点（HTML / CSS / JS + `assets/` 平台 logo 与真实截图），介绍产品定位、六项能力、三步流程、六平台矩阵、下载与常见问题；产品截图来自 v0.1.1 实际运行界面（`site/assets/screenshots/`，示例歌单为本地演示数据），不使用设计稿；favicon 与页头页脚品牌标记复用 `build/icon.svg` 的应用图标，不另设站点标识；页面下载入口固定指向 `releases/latest`，不随版本改动
 - `/.github/workflows/pages.yml` 在 `main` 分支的 `site/**` 或工作流文件变更时上传站点并部署（也可 `workflow_dispatch` 手动触发）；权限仅 `contents: read` + `pages: write` + `id-token: write`；`eslint.config.mjs` 为 `site/**/*.js` 声明浏览器全局，站点脚本仍纳入 lint 门禁
 - 发布地址 <https://b1tzer.github.io/playlist-syncwave/>；首次需在仓库 Settings → Pages → Build and deployment 将 Source 设为 GitHub Actions（此设置不在仓库文件内，需人工完成）
 
@@ -121,7 +125,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 |---|---|
 | `npm run typecheck` | 通过（无错误） |
 | `npm run lint` | 通过（无错误） |
-| `npm run test` | 49 个测试文件、585 项测试全部通过（另 9 项真实网络验证，`LIVE_VERIFY=1 npx vitest run tests/live` 时运行） |
+| `npm run test` | 51 个测试文件、603 项测试全部通过（另 9 项真实网络验证，`LIVE_VERIFY=1 npx vitest run tests/live` 时运行） |
 | `npm run build` | 通过（主进程 / preload / renderer 均产出） |
 
 **代码事实核对**（文档与代码同步基准）：
@@ -129,14 +133,14 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 | 项目 | 当前值 | 证据 |
 |---|---|---|
 | 应用版本 / 名称 | 0.2.0 / playlist-sync（产品名 SyncWave） | `package.json:2-3` |
-| 平台 | 4：netease / qqmusic / kugou / applemusic | `src/platforms/*/index.ts` |
+| 平台 | 6：netease / qqmusic / kugou / applemusic / spotify / migu | `src/platforms/*/index.ts` |
 | SQLite 表 | 12（含 `schema_migrations`） | `src/main/*Store.ts`、`migrations.ts` |
 | 迁移 | 基线 `version=6` + v7（唯一性字段）+ v8（封面列）+ v9（多来源表）+ v10（唯一归属约束）+ v11（sync_tasks 来源本地歌单 id）+ v12（百科纠偏映射表）+ v13（歌曲缓存 identifiers 列），启动先于 Store 建表 | `src/main/migrations.ts`、`appDatabase.ts:73-80` |
 | 缓存 schema | `PLAYLIST_CACHE_SCHEMA_VERSION=7` | `src/core/cachePolicy.ts:12` |
 | 缓存常量 | 列表 TTL 10min / 歌曲 TTL 30min / 令牌桶 3 个、10s 补 1 | `src/core/cachePolicy.ts:18-37` |
 | 同步调优 | 默认 0.6 / 2 / 500ms；预设 0.45 / 0.6 / 0.75 | `src/core/sync/tuning.ts:17-40` |
 | 更新源 | GitHub Releases（唯一源） | `electron-builder.yml:26-32`、`src/main/updater.ts:14-15` |
-| 测试数 | 585（+9 项 live 真实网络验证，需 `LIVE_VERIFY=1`） | `npm run test` 输出 |
+| 测试数 | 603（+9 项 live 真实网络验证，需 `LIVE_VERIFY=1`） | `npm run test` 输出 |
 
 **构建**：本地未执行 `electron-builder` 打包；tag 推送后由发布工作流在 CI 完成三平台未签名构建、更新元数据生成与 draft release（见第 8 节，尚未执行）。
 
@@ -152,6 +156,10 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 - [x] 酷狗扫码登录与保活；删除 `kugou-device.json` 后登录失效行为符合预期
 - [x] Apple Music 网页登录：cookie 到手立即显示临时登录态，后台补全昵称/邮箱后自动刷新；无效登录回退未连接；日志无邮箱与 token
 - [x] 渲染层刷新后各平台登录态逐平台快速点亮，失败平台 3s 重试
+- [ ] v0.3 新增：Spotify OAuth 网页授权登录（授权窗口 → 拦截回调 → token 换取 → 账号显示昵称/邮箱），access token 过期自动刷新，凭证经保活续期
+- [ ] v0.3 新增：咪咕手机号 + 短信验证码登录（验证码发送、错误提示、登录后账号卡片显示）；pacmtoken 轮换自动续期
+- [ ] v0.3 新增：Spotify 拉取歌单列表与歌曲、搜索、建单/加歌/删歌/重命名/删除歌单（含 ISRC 标识入库）；同步到 Spotify 的歌曲匹配与写入
+- [ ] v0.3 新增：咪咕拉取歌单列表与歌曲、搜索、建单/加歌/删歌/重命名/删除歌单（写接口真机账号实测，确认后勾销 §3.3 的「待实测」标注）
 
 **文本创建与解析**
 - [x] 混排两种顺序、分享文本、m3u/csv/lrc/json 粘贴均能自动识别并解析正确
@@ -237,3 +245,51 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 - **用户安装**：未签名包在 macOS 需右键打开，在 Windows 需选择「仍要运行」（见 `README.md`「发布流程」）
 - **版本记录**：`CHANGELOG.md` 随版本更新；回滚只发更高版本，不重发同版本
 - **工具链边界**：当前 electron-builder 26.18.0 不强制更新清单签名；升级到 27 时发布构建需 `electron-builder create-update-key` 生成的 Ed25519 key（`ELECTRON_BUILDER_UPDATE_SIGN_KEY`），不在发布窗口升级
+
+---
+
+## 9. 下一版本待办（Backlog）
+
+> 已记录待优化的用户反馈与前端架构评审问题（2026-11-28 评审，下版本更新前处理），尚未动手。修复时同步核对「文档同步清单」。
+
+1. **应用图标外围白底**：安装后应用图标外围有一圈白底包裹图标本体。疑似根因：`scripts/generate-icns.sh` 用 `qlmanage -t` 渲染 1024 母版（QuickLook 缩略图会把 SVG 透明背景合成到白底上），导致 `build/icon.png` / `icon.icns` / `build/icons/*` 全部带白底，Dock/任务栏按整图圆角遮罩后显现为「白环包图标」。修复方向：换用保留透明通道的渲染方式重出母版（`icon.svg` 图标本体为 48,48 起的 416×416 圆角矩形，四周留白需透明，且需保留 `<filter>` 投影/光晕效果），重新生成位图资产后全平台验证。
+2. **账号页红绿灯语义**：`renderer/src/components/LoginSection.tsx` 的红绿灯只有二元状态（`account ? 绿 : 红`），未登录与登录失效都亮红灯。期望：从未登录显示中性态（灰），仅「曾登录但凭证失效」才亮红灯。修复方向：`platform:login-status` 的 `PlatformAccount | null` 无法区分「无凭证」与「凭证校验失败」，需在登录态查询链路补充三态语义（如先查凭证文件是否存在再校验，或在 `PlatformAccount` 增补失效标记），渲染层据此渲染绿/灰/红三态。
+3. **调研：平台自带「文本导入 / 外部歌单导入」接口**（2026-11-28 已调研，结论如下，未实施）：
+   - **网易云 ✅ 本地库已内置，最有复用价值**：`NeteaseCloudMusicApi@4.34.1` 自带 `playlist_import_name_task_create`（`/api/playlist/import/name/task/create`）与 `playlist_import_task_status`（`/api/playlist/import/task/status/v2`），即官方「导入外部歌单」接口。三种模式：`local` 元数据导入（`[{name, artist, album}]` → 服务端 `{songName, artistName, albumName}` 匹配）、`text` 原始文本导入（`rpc://playlist/import?text=`）、`link` 跨平台歌单链接导入；另有 `importStarPlaylist`。异步任务模型：建任务 → 轮询状态。可让平台服务端做匹配建单，绕过本地逐首搜索的 405 风控。
+   - **酷狗 ✅ 本地库已内置（链接/截图）**：`kugoumusicapi` 自带 `import_playlist.js`：`add_task`（`task_type=0` 传 `url` 链接导入；`task_type≠0` 传 `listid`）、`submit_img`（`img_base64` 截图导入）、`query_task_status` / `query_task`（`show_missed` 含未匹配歌曲，`/pubsongs/v1/query_task`）。走 android 加密网关 `gateway.kugou.com/assetservice/import/v1/*`。无纯文本/元数据导入模式。
+   - **QQ ⚠️ 官方有功能、无现成封装**：官方网页导入页 `y.qq.com/y/static/mymusic/songlist_import.html` 支持粘贴文本匹配（虾米/网易云格式）与上传 `.kgl`/`.kwl` 列表文件，客户端另有链接导入；但 `qq-music-api` 社区库未封装该通道，需自行抓包 `u.y.qq.com` RPC（加密参数与反爬成本高）。
+   - **Apple Music ❌ 无平台侧接口可借**：官方 MusicKit 无「粘贴文本/链接建单」端点；第三方迁移工具（TuneMyMusic/Soundiiz 等）全部走「搜索 + 建单」实现——即本项目现有链路，无额外接口可复用。
+   - **落地建议（已定）**：下版本实施——网易云 `local` 元数据导入作为「文本快速创建 → 网易云」的替代链路（解析出歌名/歌手/专辑后直投服务端匹配，省逐首搜索、绕风控），`link` 模式可用于跨平台歌单链接直达；酷狗链接导入可用于跨平台迁移；QQ 需抓包暂缓；Apple 维持现状。注意上游随时可能关通道，需保留现有搜索匹配链路作兜底。
+4. **调研：高价值新平台接入评估**（2026-11-28 已调研并**实施：Spotify + 咪咕已接入**，接入细节见 §3.3；汽水/酷我/千千等结论如下，未实施）：
+   - **Spotify（高价值，接入路径已明确）**：
+     - **登录**：OAuth 2.0 Authorization Code + PKCE（官方桌面应用推荐流，无需 client secret、发 refresh token、用户授权一次长期有效）；scope 用 `playlist-modify-public/playlist-modify-private/playlist-read-private/user-library-read` 等。重定向走回环 `http://localhost:<port>/callback` 或自定义 scheme（必须在 dashboard 注册），可复用本项目 Apple Music 网页登录的隐藏窗口经验（Spotify 是标准 OAuth，比 Apple 抓 cookie 更规范）。
+     - **写接口（官方端点已确认）**：`POST /me/playlists`（Create Playlist，每用户上限 11000 歌单）、`POST /playlists/{id}/tracks`（Add Items，新版端点，旧的 add-tracks-to-playlist 已废弃）、`DELETE /playlists/{id}/tracks`（删歌）、`GET /me/playlists`、`GET /search`（2026-02 起单次返回减少，需分页）。
+     - **匹配金标准**：Track 对象带 ISRC/EAN/UPC，搜索支持 `isrc:xxx` 精确查询——ISRC 是其他三平台都不提供的真金标准，同步到 Spotify 的匹配准确率会显著更高。
+     - **注意**：直接 REST 调用即可，无需第三方库；2026-02 起免费应用 Dev Mode 下仅 app owner 可用，对外发布需在 dashboard 提交 Quota Extension（配额审批）；国内用户需代理。
+   - **咪咕音乐（高价值，接入路径已明确，写接口待实测）**：
+     - **登录**：`migu-api-enhanced` 提供「手机号登录、短信登录、一键登录、帐密登录」（`@migu-api-enhanced/login` 的 `loginNP` 等），**无扫码**——桌面端需新增「手机号 + 短信验证码」登录表单形态（本项目目前只有扫码与网页登录两种）。
+     - **读接口**：搜索（歌曲/歌单/歌手/专辑/歌词）、歌单信息、歌单歌曲、歌单广场、推荐齐全；库为 `migu-api-enhanced`（NPM 包 + TS 类型 + `createClient` 工厂，较新维护）。
+     - **写接口**：能力清单含「用户 - 自建歌单管理」与「歌单 - **匹配外部歌单**」（类似网易云的平台侧导入接口，可作本地解析链路的服务端替代）——接口明细未公开，建单/加歌端点的参数与登录态保活需实测验证后才可接。
+   - **汽水音乐（字节跳动，已列入接入规划；接入路径调研 2026-11-28，结论如下）**：
+     - **核心障碍：字节系签名**。PC 接口（`/luna/pc/track_v2` 等）服务端校验 `X-Helios`/`X-Medusa` 签名头，由官方客户端内置原生安全 SDK（`bdms.node` + `metasecml.dll`，N-API 专有二进制）生成，纯 JS 无法复刻；不带签名返回 200 + 空 body。逆向「六神」算法不可行（环境检测拦截模拟器/Frida、算法随客户端版本频繁更新）。**唯一可行签名路径是复用官方汽水桌面客户端自带的 `bdms.node`**（music-lib / mygo-music-qishui / Mineraudio 均走此路）：检测用户安装官方客户端 → 从 `resources/app.asar.unpacked` 加载 bdms.node 调 `generateHttpSignatureHeaders(url, headerLines)`（需 aid=386088、app_name=luna_pc、device_platform、version_code 等参数）。代价：用户需安装官方客户端、专有二进制不可随应用分发、参数随版本漂移需维护。
+     - **登录（扫码）**：`qishui-api` 提供 `/auth/qrcode` → 需**抖音 App** 扫码确认（汽水 App 扫码可能不完成确认）→ `/auth/qrcode/status` 轮询拿 `auth.sessionid`；但 `go-music-dl` 反馈新版扫码「暂未调通」需手动 Cookie，`mygo-music-qishui` 改用「独立 Electron 会话 + 官方安全 SDK」辅助窗口扫码，各实现均不稳定。登录态凭证为 sessionid/Cookie。
+     - **读接口**：可用性较好——公开歌单链接解析（含短链）、歌单详情、发现页推荐、搜索均已有验证；配置 Cookie/sessionid 后可读「我的歌单/收藏/喜欢」。
+     - **写接口（建单/加歌）：社区无人验证过**（qishui-api 能力清单无创建歌单/添加歌曲端点）——这是「同步到汽水」的最大未知。
+     - **建议接入形态（待定）**：先做「读」侧——汽水作为来源平台（公开歌单链接解析导入 + 可选 Cookie 读我的歌单），零登录零签名成本；「写」侧（建单/批量加歌）需先实测签名 + 写接口后再决策，签名依赖官方客户端安装，体验与分发均有风险。
+   - **酷我音乐（中低价值，暂不接）**：TME 系与 QQ 音乐曲库高度重叠，社区库偏老（`kuwoMusicApi` 250 star 但 Node 8 时代），且无扫码登录、个人歌单接口弱；相对已接入的 QQ 音乐增量价值低。
+   - **其余低价值**：千千音乐（百度系，衰落、无个人歌单接口）、YouTube Music（无官方 API，`ytmusicapi` 已收到 Google 警告，封号风险）、Deezer（官方 API 完善但中国区不可用、用户群在欧洲）。
+   - **结论**：接入优先级 Spotify > 咪咕 > 汽水（先「读」侧）> 酷我不建议 > 千千/YouTube Music/Deezer 不建议。Spotify 走 OAuth 网页登录复用 Apple 模式，咪咕需新增手机号验证码登录形态，汽水先做公开歌单链接解析导入（零登录零签名），写侧待实测。
+5. **前端架构评审问题（2026-11-28 评审，下版本更新前处理）**：
+   - **zustand 声明未用，共享状态零方案**：`package.json` 声明 zustand 5 但 `src/` 零引用；共享状态全部堆在 `App.tsx`（平台/账号/任务表/待确认会话/搜索）后逐层 props 下传，通知栈走 `toast.tsx` 模块级 `listeners` 单例总线 + 命令式 `notify()`/`notifyTask()`，另有 `taskCardIds` 全局 Map 记录卡片 key。**修复方向（已定 2026-11-28：引入 zustand）**：toast 通知栈改为 zustand store（消灭模块级单例总线与全局 `taskCardIds` Map，同 key 更新/关闭逻辑内聚到 store）；App 层共享状态（平台/账号/任务表/待确认会话/搜索）迁入 store 消除逐层 props 下传；组件内局部状态维持 `useState` 不迁。**改造设计已定稿：`docs/frontend-store-refactor.md`**（store 划分与 API、组件改造清单、三步实施、测试方案：新增 toastStore/appStore/useSyncRunner 三组测试 + 共享 mock/resetStores 基建、存量 TaskCenter 测试行为等价回归）。
+   - **TaskCenter 依赖兄弟 effect 挂载顺序**：`TaskCenter.tsx` 返回 null、注释要求「必须声明在 ToastHost 之后」（effects 自下而上，先订阅后推送），正确性靠组件声明顺序这一脆弱的隐式契约。修复方向：ToastHost 改为 store 订阅（或 `useSyncExternalStore`），TaskCenter 只向 store 派发，消除顺序依赖。
+   - **视图 keep-alive 用 display:none 常驻挂载**：`App.tsx` 五个视图 `style={{ display }}` 保持挂载，「隐藏即暂停轮询」的责任分摊给每个页面（`PlaylistSection` 的 `visible` prop），任一子树漏处理就会在后台空发 IPC。修复方向：统一封装 KeepAlive 容器（或引入路由 + 缓存），把隐藏暂停语义收敛到一处。
+   - **任务状态双写与闭包快照覆盖**：`useSyncRunner.ts` 进度事件用启动时快照 `{ ...baseTask, progress, detail }` 整体覆盖任务记录，会丢失主进程中途的字段更新（改名等），仅靠终态整体重写补偿；同时主进程 `sync-history:task-updated` 广播写同一 state，两条写入路径靠 `TERMINAL_STATUSES` 集合防回滚。修复方向：单一写入源（渲染层只读广播或只做本地镜像），进度事件改为按字段合并，消除终态补偿逻辑。
+   - **任务 ID 用 `task-${Date.now()}`**：`useSyncRunner.ts` 同毫秒并发建任务存在撞 ID 风险。修复方向：`crypto.randomUUID()`。
+   - **preload 位置参数拆装**：`preload/index.ts` 的 `syncPlaylist` 共 9 个位置参数（调用点用 `undefined` 占位跳过中间参数），拆散后在 preload 内又拼回对象传给主进程。修复方向：preload 签名直接透传单个对象参数。
+   - **图标/字体依赖 Google Fonts CDN**：`renderer/index.html` 从 fonts.googleapis.com 加载 Geist 与 Material Symbols Outlined，全站图标为字体 ligature 用法（`material-symbols-outlined`）；离线或代理异常时所有图标缺字。修复方向：字体 woff2 随应用打包本地分发（CSP 同步调整），或图标改用内联 SVG 组件。
+   - **全局隐藏滚动条**：`styles.css` `::-webkit-scrollbar { display: none }`，长列表（200 条/页）无可滚动视觉反馈。修复方向：保留自定义细滚动条或 hover 显示。
+   - **accounts 三态语义缺失（加载竞态）**：`App.tsx` `configuredPlatforms = platforms.filter((p) => accounts[p.id] !== null)`，初始化 `accounts={}` 时 undefined 被当作「已配置」，登录态查询完成前平台会被误显示为可用。修复方向：显式建模三态（未查询/未连接/已连接），或加载完成前不渲染依赖配置平台的区域。
+   - **巨型组件拆分**：`PlaylistSection.tsx`（1507 行）/ `LocalPlaylistPanel.tsx`（884）/ `SettingsView.tsx`（779）/ `EncyclopediaPopover.tsx`（760）/ `SyncHistory.tsx`（669）/ `App.tsx`（602）混杂列表分页、右键菜单、多选、行内编辑、同步 runner 等职责。修复方向：拆 feature hooks 与子组件，不改变对外行为。
+   - **无 React ErrorBoundary**：`installRendererErrorHandlers` 只把渲染异常写日志，组件树崩溃即白屏。修复方向：根级 ErrorBoundary + 恢复入口（重载/回首页）。
+   - **双持久化通道**：`TextCreator` 草稿走 localStorage，其余偏好走主进程 SQLite settings 表。修复方向：统一到主进程 settings（草稿体量大可另行评估），或明确「仅临时草稿」定位。
+   - **启动用 `ipcRenderer.sendSync`**：`settings:initial` 阻塞式同步 IPC 取语言/主题（可辩护的取舍，换取首帧无闪烁；记录备查，若无更优方案可保留）。

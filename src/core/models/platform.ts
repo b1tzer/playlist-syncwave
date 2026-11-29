@@ -18,6 +18,8 @@ export interface PlatformSongIdentifiers {
   originSongId?: string
   /** Apple Music 资料库条目 id（主 id 为 catalogId 时保留） */
   librarySongId?: string
+  /** 国际标准录音编码（Spotify 官方字段提供；国内平台当前不暴露） */
+  isrc?: string
   aliases?: string[]
 }
 
@@ -111,8 +113,8 @@ export interface LoginChannel {
   label: string
 }
 
-/** 登录方式：扫码（默认）或网页授权（如 Apple Music 无扫码接口） */
-export type PlatformLoginType = 'qr' | 'web'
+/** 登录方式：扫码（默认）、网页授权（如 Apple Music 无扫码接口）或手机号短信验证码（如咪咕） */
+export type PlatformLoginType = 'qr' | 'web' | 'sms'
 
 /** 网页登录时从页面顺带抓取的账号资料（抓不到时字段缺省，不影响登录） */
 export interface WebLoginProfile {
@@ -144,6 +146,17 @@ export interface WebLoginConfig {
   profileSelector?: string
   /** 可选的账户页探针：再跳一次页面抓登录邮箱，抓不到照常登录 */
   accountProbe?: WebLoginAccountProbe
+  /**
+   * OAuth 回调模式（如 Spotify）：登录页导航到 redirectUri 时由主进程拦截提取授权码，
+   * 而非轮询会话 cookie。存在时 cookie 轮询与页面资料抓取不再执行。
+   */
+  oauth?: WebLoginOAuthConfig
+}
+
+/** OAuth 回调式网页登录配置 */
+export interface WebLoginOAuthConfig {
+  /** 授权成功后浏览器将跳转的回调地址（本地拦截用，无需真实可达） */
+  redirectUri: string
 }
 
 /** 平台元数据：注册时随模块注册，渲染层据此动态渲染 */
