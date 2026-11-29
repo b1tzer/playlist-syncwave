@@ -595,7 +595,7 @@ export default function App() {
       {/* 右上角全局通知 */}
       <ToastHost />
       {/* 任务中心：逻辑组件（不渲染 DOM），把同步任务进度/结果推送到通知栈。
-          必须声明在 ToastHost 之后：挂载 effects 按声明顺序执行，先订阅后推送 */}
+          通知栈经 toastStore 订阅，与挂载顺序无关 */}
       <TaskCenter tasks={tasks} />
     </div>
   )

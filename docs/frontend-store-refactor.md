@@ -197,9 +197,9 @@ run({ targetPlatform, queries, name, source, sourceLocalPlaylistId?, reuseMatche
 
 ## 6. 实施步骤（每步独立可验证、可回退）
 
-1. **第一步：toastStore + ToastHost/TaskCenter 订阅化**
+1. **第一步：toastStore + ToastHost/TaskCenter 订阅化**（✅ 已完成 2026-11-29）
    - 建 `stores/toastStore.ts`，`toast.tsx` 只留渲染；`TaskCenter` 先保持 `tasks` prop、只改调 store 函数与位置约束；删除「必须声明在 ToastHost 之后」。
-   - 验证：`npm run typecheck && npm run lint && npm run test`（存量 TaskCenter.test 应通过或按 §7.3 更新）。
+   - 验证：`npm run typecheck && npm run lint && npm run test` 全绿（51 文件 612 项 + 9 live 跳过；新增 toastStore 9 项，存量 TaskCenter 断言原样通过）。
 2. **第二步：appStore + 状态迁移**
    - 建 `stores/appStore.ts`（含 init/任务/确认会话 actions）；App.tsx 改薄；各组件 props 删除与订阅改造；`useSyncRunner` 签名与内部改造同步完成（`patchTask` 合并）。
    - 验证：全部自动化 + 手工回归清单（§7.4）。

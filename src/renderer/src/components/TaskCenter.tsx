@@ -4,7 +4,7 @@ import { deriveTaskCenterState } from '@core/sync/taskCenter'
 import { useI18n } from '../i18n'
 import type { TranslationKey } from '../i18n/translations'
 import { userFacingErrorMessage } from '../utils/ipcError'
-import { closeTaskToast, finishTaskToast, notifyTask, type ToastType } from './toast'
+import { closeTaskToast, finishTaskToast, notifyTask, type ToastType } from '../stores/toastStore'
 
 /** 同屏最多展示的运行中任务卡，超出仅显示汇总 */
 const MAX_RUNNING = 3
@@ -23,7 +23,7 @@ const FINISHED_TOAST: Record<SyncTaskStatus, { type: ToastType; labelKey: Transl
  * 运行中 = 持久任务卡（进度条 + 停止操作，同 key 更新）；结束 = 同一张卡原地更新为
  * 结果通知并自动消失（不关旧卡另弹新卡，执行结束不弹新窗口）。
  * 历史任务（应用重启恢复）不重复弹结果（deriveTaskCenterState 内部按 seen 过滤）。
- * 本组件不渲染 DOM；须挂载在 ToastHost 之后（effects 自下而上，保证先订阅后推送）。
+ * 本组件不渲染 DOM；通知栈经 toastStore 订阅，不依赖与 ToastHost 的挂载顺序。
  */
 export default function TaskCenter({ tasks }: { tasks: SyncTaskRecord[] }) {
   const { t } = useI18n()

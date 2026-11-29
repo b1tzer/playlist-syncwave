@@ -5,6 +5,8 @@ import type { SyncTaskRecord, SyncTaskStatus } from '@core/models/sync'
 import TaskCenter from '../../src/renderer/src/components/TaskCenter'
 import { ToastHost } from '../../src/renderer/src/components/toast'
 import { I18nProvider } from '../../src/renderer/src/i18n'
+import { installMockElectronAPI } from './helpers/mockElectronAPI'
+import { resetStores } from './helpers/resetStores'
 
 const makeTask = (
   id: string,
@@ -28,7 +30,6 @@ const makeTask = (
   ...overrides,
 })
 
-// TaskCenter 声明在 ToastHost 之后：挂载 effects 按声明顺序执行，先订阅后推送
 const renderWithI18n = (tasks: SyncTaskRecord[]) =>
   render(
     <I18nProvider>
@@ -39,11 +40,8 @@ const renderWithI18n = (tasks: SyncTaskRecord[]) =>
 
 beforeEach(() => {
   cleanup()
-  ;(window as unknown as { electronAPI: unknown }).electronAPI = {
-    initialSettings: { language: 'zh-CN' },
-    platform: 'darwin',
-    platforms: { stopSync: vi.fn() },
-  }
+  installMockElectronAPI()
+  resetStores()
 })
 
 describe('TaskCenter — 同步任务经通知栈展示', () => {
