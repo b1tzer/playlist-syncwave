@@ -133,6 +133,7 @@ function TaskDetailSection({
   const { t } = useI18n();
   const matched = task.detail.filter((i) => i.status === 'matched');
   const choices = task.detail.filter((i) => i.status === 'choice');
+  const existed = task.detail.filter((i) => i.status === 'existed');
   const failedItems = task.detail.filter((i) => i.status === 'failed' || i.status === 'skipped');
   const failedMeta = new Map(
     failedItems.map((item) => [
@@ -187,6 +188,21 @@ function TaskDetailSection({
                 </p>
                 <SongList
                   songs={choices.map(toSong)}
+                  showIndex={false}
+                  showCover={false}
+                  className="mt-1"
+                />
+              </section>
+            )}
+
+            {existed.length > 0 && (
+              <section>
+                <p className="flex items-center gap-1.5 font-label-sm text-label-sm font-medium text-on-surface-variant">
+                  <span className="material-symbols-outlined text-sm">task_alt</span>
+                  {t('syncHistory.existedSection', { count: existed.length })}
+                </p>
+                <SongList
+                  songs={existed.map(toSong)}
                   showIndex={false}
                   showCover={false}
                   className="mt-1"

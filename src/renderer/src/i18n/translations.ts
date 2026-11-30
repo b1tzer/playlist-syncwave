@@ -64,8 +64,12 @@ const zhCN = {
   'confirmDialog.retry': '重试',
   'playlistConflict.title': '检测到同名歌单',
   'playlistConflict.message': '目标平台已存在同名歌单「{name}」，请选择处理方式',
-  'playlistConflict.reuse': '增量更新到该歌单',
-  'playlistConflict.reuseHint': '把本次歌曲追加写入已有歌单，不重复建单',
+  'playlistConflict.linkedTitle': '上次已同步到该歌单',
+  'playlistConflict.linkedMessage':
+    '来源歌单已同步到目标平台的「{name}」，本次可以只写入新增歌曲，或新建一个歌单',
+  'playlistConflict.reuse': '增量更新到「{name}」',
+  'playlistConflict.reuseHint': '把本次歌曲追加写入该歌单，不重复建单',
+  'playlistConflict.linkedReuseHint': '只写入该歌单中还没有的歌曲（增量更新）',
   'playlistConflict.new': '新建「{name}」',
   'playlistConflict.newHint': '换用新歌单名重新创建，保留已有歌单不变',
   'playlistConflict.cancel': '取消',
@@ -250,6 +254,7 @@ const zhCN = {
   'syncHistory.detailEmpty': '该任务无逐首明细（历史任务）',
   'syncHistory.matchedSection': '已匹配 {count} 首',
   'syncHistory.choiceSection': '待选择 {count} 首',
+  'syncHistory.existedSection': '目标歌单已有（跳过写入）{count} 首',
   'syncHistory.failedSection': '失败 {count} 首',
   'syncHistory.itemMatched': '已匹配',
   'syncHistory.itemChoice': '待选择',
@@ -439,9 +444,13 @@ const enUS: Record<TranslationKey, string> = {
   'playlistConflict.title': 'Duplicate playlist detected',
   'playlistConflict.message':
     'A playlist named "{name}" already exists on the target platform. How do you want to proceed?',
-  'playlistConflict.reuse': 'Incrementally update that playlist',
+  'playlistConflict.linkedTitle': 'Already synced to this playlist',
+  'playlistConflict.linkedMessage':
+    'This source playlist was synced to "{name}" on the target platform before. You can add only the new songs, or create a new playlist.',
+  'playlistConflict.reuse': 'Incrementally update "{name}"',
   'playlistConflict.reuseHint':
     'Append the songs to the existing playlist instead of creating a new one',
+  'playlistConflict.linkedReuseHint': 'Only add songs that are not already in that playlist',
   'playlistConflict.new': 'Create "{name}"',
   'playlistConflict.newHint':
     'Create a new playlist with a different name, keeping the existing one unchanged',
@@ -628,6 +637,7 @@ const enUS: Record<TranslationKey, string> = {
   'syncHistory.detailEmpty': 'No per-song details for this task (legacy)',
   'syncHistory.matchedSection': 'Matched · {count}',
   'syncHistory.choiceSection': 'Awaiting choice · {count}',
+  'syncHistory.existedSection': 'Already in target playlist (skipped) · {count}',
   'syncHistory.failedSection': 'Failed · {count}',
   'syncHistory.itemMatched': 'Matched',
   'syncHistory.itemChoice': 'Awaiting choice',

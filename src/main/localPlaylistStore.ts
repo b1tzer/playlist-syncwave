@@ -55,6 +55,7 @@ interface SourceRow {
   extra_ids: string | null;
   cover_url: string | null;
   last_synced_at: string | null;
+  role: string | null;
 }
 
 function parseJsonObject<T>(raw: string | null): T | undefined {
@@ -109,6 +110,7 @@ CREATE TABLE IF NOT EXISTS local_playlist_sources (
   extra_ids TEXT,
   cover_url TEXT,
   last_synced_at TEXT,
+  role TEXT NOT NULL DEFAULT 'source',
   PRIMARY KEY (playlist_id, platform, source_playlist_id)
 )
 `);
@@ -139,6 +141,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_local_playlist_sources_unique_source
       extraIds: parseJsonObject<Record<string, string>>(r.extra_ids),
       coverUrl: r.cover_url ?? undefined,
       lastSyncedAt: r.last_synced_at ?? undefined,
+      role: r.role === 'target' ? 'target' : 'source',
     };
   }
 
@@ -286,8 +289,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_local_playlist_sources_unique_source
         db.prepare(
           `INSERT INTO local_playlist_sources
             (playlist_id, platform, source_playlist_id, web_url, app_url,
-             owner_id, extra_ids, cover_url, last_synced_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             owner_id, extra_ids, cover_url, last_synced_at, role)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'source')
            ON CONFLICT(platform, source_playlist_id) DO UPDATE SET
              playlist_id = excluded.playlist_id,
              web_url = excluded.web_url,
@@ -295,7 +298,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_local_playlist_sources_unique_source
              owner_id = excluded.owner_id,
              extra_ids = excluded.extra_ids,
              cover_url = excluded.cover_url,
-             last_synced_at = excluded.last_synced_at`,
+             last_synced_at = excluded.last_synced_at,
+             role = 'source'`,
         ).run(
           playlistId,
           source.platform,
@@ -350,13 +354,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_local_playlist_sources_unique_source
         db.prepare(
           `INSERT INTO local_playlist_sources
             (playlist_id, platform, source_playlist_id, web_url, app_url,
-             owner_id, extra_ids, cover_url, last_synced_at)
-           VALUES (?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?)
+             owner_id, extra_ids, cover_url, last_synced_at, role)
+           VALUES (?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, 'target')
            ON CONFLICT(platform, source_playlist_id) DO UPDATE SET
              playlist_id = excluded.playlist_id,
-             last_synced_at = excluded.last_synced_at`,
+             last_synced_at = excluded.last_synced_at,
+             role = 'target'`,
         ).run(playlistId, platform, sourcePlaylistId, now);
       });
+    },
+
+    /** 本地歌单已同步到的目标平台歌单（role='target' 关系行）：平台→平台增量复用的定位依据 */
+    listSyncTargets(id: string): LocalPlaylistSource[] {
+      return (
+        db
+          .prepare(
+            `SELECT * FROM local_playlist_sources
+             WHERE playlist_id = ? AND role = 'target'
+             ORDER BY last_synced_at`,
+          )
+          .all(id) as SourceRow[]
+      ).map(toSource);
     },
 
     /** 按来源平台歌曲 id 增量写入：已存在的原地更新，新歌追加，不删除上游已移除的歌 */

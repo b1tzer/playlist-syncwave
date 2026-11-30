@@ -129,6 +129,8 @@ export function activeSyncTaskIds(): Set<string> {
 const SEARCH_TIMEOUT_MS = 15_000;
 /** 建单/批量写入超时：批量操作平台端处理较慢，保留宽松上限 */
 const MUTATION_TIMEOUT_MS = 60_000;
+/** 增量 diff 拉取目标歌单已有歌曲的超时：与歌单歌曲拉取同档 */
+const EXISTING_SONGS_TIMEOUT_MS = 30_000;
 /**
  * 统一超时包装（withTimeout.ts）的同步引擎变体：超时错误包装成 SearchError(retryable)，
  * 供退避重试链路识别，不与其他调用方的通用文案混用。
@@ -154,6 +156,7 @@ export function stoppedReport(
     matched: partial.matched ?? 0,
     added: partial.added ?? 0,
     failed: partial.failed,
+    skippedExisting: 0,
     choices: [],
     items: partial.items,
   };
@@ -309,6 +312,23 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
         return [];
       }
     },
+    // 增量更新 diff：目标歌单已有歌曲 id（拉取失败静默降级为全量写入）
+    getExistingSongIds: async (playlistId) => {
+      try {
+        const songs = await withTimeout(
+          adapter.getPlaylistSongs(credential, playlistId),
+          EXISTING_SONGS_TIMEOUT_MS,
+        );
+        return songs.map((s) => s.id);
+      } catch (e) {
+        log.warn('pipeline.existing-songs-failed', '拉取目标歌单已有歌曲失败，按全量写入', {
+          platform,
+          playlistId,
+          message: errorMessage(e),
+        });
+        return [];
+      }
+    },
     lookupMapping: (query) => {
       // 重新/恢复执行：上次任务已匹配到的目标资源直接命中复用，无需重新搜索
       if (reuseMatches && reuseMatches.length > 0) {
@@ -414,6 +434,8 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
       onChoiceNeeded,
       batchSize,
       onPlaylistConflict,
+      sourceLocalPlaylistId,
+      platform,
     );
     // 目标平台新建了歌单：标记列表缓存过期，下次访问先兜底再重新验证
     if (report.playlistId !== '') {
@@ -445,8 +467,61 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
 }
 
 /**
- * 先建单再匹配流程：同名检测 → 建单 → planSync → choice-needed 挂起（歌单已建）或 executeSync 复用歌单写入。
+ * 查来源本地歌单已登记的「该目标平台」同步目标（关系表 role='target' 行）：
+ * 命中即上次同步过的目标歌单（改名也能识别），弹窗按「上次已同步」口径提示增量。
+ * 目标歌单名从平台列表按 id 反查（展示用）；查询/拉取失败静默降级同名检测。
+ */
+async function findLinkedSyncTarget(
+  sourceLocalPlaylistId: string,
+  platform: string,
+  finalName: string,
+  target: SyncTarget,
+): Promise<PlaylistConflict | undefined> {
+  try {
+    const linked = getDatabase()
+      .localPlaylists.listSyncTargets(sourceLocalPlaylistId)
+      .find((r) => r.platform === platform && r.playlistId);
+    if (!linked) return undefined;
+    let existingName = linked.playlistId;
+    let suggestedName = suggestNewPlaylistName(finalName, []);
+    if (target.listPlaylists) {
+      try {
+        const rows = await target.listPlaylists();
+        const hit = rows.find((r) => r.id === linked.playlistId);
+        existingName = hit?.name ?? linked.playlistId;
+        suggestedName = suggestNewPlaylistName(
+          finalName,
+          rows.map((r) => r.name),
+        );
+      } catch (e) {
+        log.warn('pipeline.linked-name-lookup-failed', '反查目标歌单名失败，用歌单 id 展示', {
+          platform,
+          playlistId: linked.playlistId,
+          message: errorMessage(e),
+        });
+      }
+    }
+    return {
+      existingPlaylistId: linked.playlistId,
+      existingPlaylistName: existingName,
+      suggestedName,
+      linkedFromSync: true,
+    };
+  } catch (e) {
+    log.warn('pipeline.linked-target-query-failed', '查询已登记同步目标失败，降级同名检测', {
+      sourceLocalPlaylistId,
+      platform,
+      message: errorMessage(e),
+    });
+    return undefined;
+  }
+}
+
+/**
+ * 先建单再匹配流程：关系命中/同名检测 → 建单 → planSync → choice-needed 挂起（歌单已建）或 executeSync 复用歌单写入。
  * 建单失败直接抛出（失败语义与「歌单不存在」严格一致）。
+ * 来源本地歌单已同步过目标平台（关系表 role='target'）时优先按「上次已同步」提示增量，
+ * 不受目标歌单改名影响；其次才是目标平台按名称的同名检测。
  */
 async function createThenSync(
   finalName: string,
@@ -456,25 +531,39 @@ async function createThenSync(
   onChoiceNeeded: RunSyncPipelineArgs['onChoiceNeeded'],
   batchSize?: number,
   onPlaylistConflict?: RunSyncPipelineArgs['onPlaylistConflict'],
+  sourceLocalPlaylistId?: string,
+  platform = '',
 ): Promise<SyncReport> {
-  // 同名检测：目标平台已存在同名歌单（如上次同步建的单）→ 挂起会话让用户选增量更新 / 新建。
-  // 检测失败（未提供能力/网络异常）静默跳过，由平台建单兜底（如咪咕 100001 复用已有歌单）。
-  if (target.listPlaylists && onPlaylistConflict) {
-    const rows = await target.listPlaylists();
-    const hit = findSameNamePlaylist(rows, finalName);
-    if (hit && hit.id) {
-      const conflict: PlaylistConflict = {
-        existingPlaylistId: hit.id,
-        existingPlaylistName: hit.name ?? finalName,
-        suggestedName: suggestNewPlaylistName(
-          finalName,
-          rows.map((r) => r.name),
-        ),
-      };
-      log.info('pipeline.playlist-conflict', '目标平台已存在同名歌单，等待用户决策', {
+  if (onPlaylistConflict) {
+    // 1) 关系命中：本地歌单已登记过该目标平台的同步目标（改名的目标歌单也能识别）
+    let linkedConflict: PlaylistConflict | undefined;
+    if (sourceLocalPlaylistId) {
+      const linked = await findLinkedSyncTarget(sourceLocalPlaylistId, platform, finalName, target);
+      if (linked) linkedConflict = linked;
+    }
+    // 2) 同名检测：目标平台已存在同名歌单（如上次同步建的单）
+    // 检测失败（未提供能力/网络异常）静默跳过，由平台建单兜底（如咪咕 100001 复用已有歌单）
+    if (!linkedConflict && target.listPlaylists) {
+      const rows = await target.listPlaylists();
+      const hit = findSameNamePlaylist(rows, finalName);
+      if (hit && hit.id) {
+        linkedConflict = {
+          existingPlaylistId: hit.id,
+          existingPlaylistName: hit.name ?? finalName,
+          suggestedName: suggestNewPlaylistName(
+            finalName,
+            rows.map((r) => r.name),
+          ),
+        };
+      }
+    }
+    if (linkedConflict) {
+      const conflict = linkedConflict;
+      log.info('pipeline.playlist-conflict', '目标平台存在同名/已同步歌单，等待用户决策', {
         playlistName: finalName,
         existingPlaylistId: conflict.existingPlaylistId,
         suggestedName: conflict.suggestedName,
+        linkedFromSync: conflict.linkedFromSync === true,
       });
       onPlaylistConflict({
         target,
@@ -535,6 +624,18 @@ export async function continueAfterPlaylistConflict(
       playlistName: finalName,
       playlistId,
     });
+    // 增量 diff：先拉目标歌单已有歌曲，命中者跳过写入（只写新增）。
+    // getExistingSongIds 失败已静默降级空数组 → 全量写入，不阻塞任务
+    if (target.getExistingSongIds) {
+      const ids = await target.getExistingSongIds(playlistId);
+      if (ids.length > 0) {
+        options.skipExistingSongIds = new Set(ids);
+        log.info('pipeline.conflict-existing', '目标歌单已有歌曲 diff 完成', {
+          playlistId,
+          existing: ids.length,
+        });
+      }
+    }
   } else {
     finalName = conflict.suggestedName;
     playlistId = await target.createPlaylist(finalName);

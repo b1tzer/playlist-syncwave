@@ -20,6 +20,8 @@ export interface SyncTarget {
   addSongs(playlistId: string, songIds: string[]): Promise<void>;
   /** 目标平台歌单列表（可选）：建单前同名检测用；未提供则跳过检测 */
   listPlaylists?(): Promise<PlatformPlaylist[]>;
+  /** 目标歌单已有歌曲 id 列表（可选）：增量更新时 diff 用；未提供则全量写入 */
+  getExistingSongIds?(playlistId: string): Promise<string[]>;
   /** 查询映射缓存（可选）：命中人工确认映射时跳过搜索 */
   lookupMapping?(query: MatchQuery): MappingHit | null;
   /** 记录自动匹配结果到缓存（可选） */
@@ -58,8 +60,8 @@ export interface SyncItemResult {
   /** 输入列表下标（0-based） */
   index: number;
   query: MatchQuery;
-  /** matched：已匹配；choice：同歌不同作者待选择；failed：失败；skipped：用户跳过 */
-  status: 'matched' | 'choice' | 'failed' | 'skipped';
+  /** matched：已匹配；choice：同歌不同作者待选择；failed：失败；skipped：用户跳过；existed：目标歌单已有该曲（增量更新时跳过写入） */
+  status: 'matched' | 'choice' | 'failed' | 'skipped' | 'existed';
   reason?: SyncFailedReason;
   message?: string;
   /** 匹配到的平台歌曲 ID（matched 时存在） */
@@ -82,6 +84,8 @@ export interface PlaylistConflict {
   existingPlaylistName: string;
   /** 建议的新歌单名（原名(2) 递增，避开已有名称；用户选新建时使用） */
   suggestedName: string;
+  /** 该歌单来自已登记的同步关系（上次同步过同一目标平台）而非同名检测：弹窗按「上次已同步」口径提示 */
+  linkedFromSync?: boolean;
 }
 
 /** 同名歌单冲突的用户决策 */
@@ -119,6 +123,8 @@ export interface SyncReport {
   matched: number;
   added: number;
   failed: SyncFailedItem[];
+  /** 增量更新时目标歌单已有、未重复写入的歌曲数（明细 status=existed） */
+  skippedExisting: number;
   /** status 为 choice-needed 时非空 */
   choices: SyncChoice[];
   /** 目标平台存在同名歌单（status 为 choice-needed 且本字段存在时，优先处理歌单冲突） */
@@ -164,6 +170,8 @@ export interface SyncOptions {
   onCheckpoint?: (checkpoint: SyncCheckpoint) => void;
   /** 复用调用方已创建的目标歌单：执行阶段跳过建单（先建单再匹配流程专用） */
   existingPlaylistId?: string;
+  /** 目标歌单已有歌曲 id 集合：增量更新时命中者标记 existed 跳过写入（只写新增） */
+  skipExistingSongIds?: ReadonlySet<string>;
 }
 
 /** 引擎被中止（用户停止任务）时抛出；partial 携带已产生的明细供收敛为 stopped 报告 */

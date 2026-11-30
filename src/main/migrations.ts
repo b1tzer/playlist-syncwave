@@ -215,6 +215,25 @@ CREATE INDEX IF NOT EXISTS idx_encyclopedia_mappings_lookup
       }
     },
   },
+  {
+    version: 14,
+    name: '歌单来源关系表补 role 列：source 来源 / target 同步目标（平台→平台链路与增量同步依赖）',
+    up: (db) => {
+      if (tableExists(db, 'local_playlist_sources')) {
+        addColumnIfMissing(
+          db,
+          'local_playlist_sources',
+          'role',
+          "role TEXT NOT NULL DEFAULT 'source'",
+        );
+        // 回填历史行：linkSyncTarget 写入的同步目标行富信息全 NULL（web/app/owner/extra/cover），
+        // 来源行（平台歌单导入）至少携带其一；best effort，误判只影响增量弹窗是否出现
+        db.exec(`UPDATE local_playlist_sources SET role = 'target'
+          WHERE web_url IS NULL AND app_url IS NULL AND owner_id IS NULL
+            AND extra_ids IS NULL AND cover_url IS NULL`);
+      }
+    },
+  },
 ];
 
 /** 应用所有未执行的迁移（按版本序，每个迁移独立事务并记录版本） */

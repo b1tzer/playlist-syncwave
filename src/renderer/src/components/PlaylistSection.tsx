@@ -933,6 +933,27 @@ export default function PlaylistSection() {
         return;
       }
 
+      // 单选：先幂等保存本地快照（平台歌单 → 本地），登记来源关系；
+      // 同步建单成功后经 sourceLocalPlaylistId 登记「本地 → 目标平台」反向关系，
+      // 平台 → 平台链路闭环：再次同步按已登记关系提示增量更新，不重复建单。
+      // 保存失败不阻塞同步（降级为无关系记录的一次性同步）。
+      let sourceLocalPlaylistId: string | undefined;
+      if (selected.length === 1) {
+        try {
+          const saved = await window.electronAPI.localPlaylists.importPlatformPlaylist(
+            active,
+            selected[0],
+          );
+          if (saved) sourceLocalPlaylistId = saved.playlist.id;
+        } catch (e) {
+          log.warn('playlist.sync-snapshot-failed', '保存本地快照失败，按无关系记录同步', {
+            platform: active,
+            playlistId: selected[0].id,
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
+      }
+
       const name =
         selected.length === 1
           ? selected[0].name
@@ -943,6 +964,7 @@ export default function PlaylistSection() {
         name,
         // 携带来源平台 id：同步历史展示「A 平台 → B 平台」，而非笼统的「歌单导入」
         source: `playlist-import:${active}`,
+        sourceLocalPlaylistId,
       });
     } catch (e) {
       log.error('playlist.sync-gather-failed', '拉取歌单歌曲失败', e, { sourcePlatform: active });

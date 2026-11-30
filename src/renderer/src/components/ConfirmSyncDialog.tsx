@@ -588,13 +588,16 @@ function PlaylistConflictDialog({
   onCancel: () => void;
 }) {
   const { t } = useI18n();
+  const linked = conflict.linkedFromSync === true;
   return (
     <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="dialog-panel-enter flex w-[30rem] max-w-full flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container">
         <div className="flex items-center justify-between border-b border-outline-variant px-5 py-3">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-tertiary">playlist_add</span>
-            <p className="font-body-md text-body-md font-medium">{t('playlistConflict.title')}</p>
+            <p className="font-body-md text-body-md font-medium">
+              {t(linked ? 'playlistConflict.linkedTitle' : 'playlistConflict.title')}
+            </p>
           </div>
           <button
             onClick={onCancel}
@@ -609,7 +612,9 @@ function PlaylistConflictDialog({
 
         <div className="flex flex-col gap-3 p-5">
           <p className="font-body-sm text-body-sm text-on-surface">
-            {t('playlistConflict.message', { name: conflict.existingPlaylistName })}
+            {t(linked ? 'playlistConflict.linkedMessage' : 'playlistConflict.message', {
+              name: conflict.existingPlaylistName,
+            })}
           </p>
           <button
             onClick={() => onResolve('reuse')}
@@ -619,10 +624,10 @@ function PlaylistConflictDialog({
             <span className="material-symbols-outlined text-primary">library_add</span>
             <span className="min-w-0 flex-1">
               <span className="block font-body-md text-body-md font-medium text-on-surface">
-                {t('playlistConflict.reuse')}
+                {t('playlistConflict.reuse', { name: conflict.existingPlaylistName })}
               </span>
               <span className="block font-label-sm text-label-sm text-on-surface-variant">
-                {t('playlistConflict.reuseHint')}
+                {t(linked ? 'playlistConflict.linkedReuseHint' : 'playlistConflict.reuseHint')}
               </span>
             </span>
           </button>

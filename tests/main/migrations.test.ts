@@ -110,7 +110,7 @@ describe('runMigrations — 版本化迁移', () => {
     const version = fresh.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as {
       v: number;
     };
-    expect(version.v).toBe(13);
+    expect(version.v).toBe(14);
     // 迁移不建业务表：建表仍由各 Store 负责
     const tables = fresh
       .prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
@@ -333,6 +333,37 @@ INSERT INTO playlist_song_cache (platform, playlist_id, song_id, title, artist)
       .prepare('SELECT identifiers FROM playlist_song_cache WHERE song_id = ?')
       .get('97773') as { identifiers: string | null };
     expect(row.identifiers).toBeNull();
+    legacy.close();
+  });
+
+  it('v14：存量来源关系表补 role 列并按富信息回填（linkSyncTarget 行 → target），幂等', () => {
+    const legacy = new Database(':memory:');
+    legacy.exec(`
+CREATE TABLE local_playlist_sources (
+  playlist_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  source_playlist_id TEXT NOT NULL,
+  web_url TEXT, app_url TEXT, owner_id TEXT, extra_ids TEXT, cover_url TEXT,
+  last_synced_at TEXT,
+  PRIMARY KEY (playlist_id, platform, source_playlist_id)
+);
+-- 来源行：平台歌单导入，带富信息（web_url 等）→ 回填 role='source'
+INSERT INTO local_playlist_sources (playlist_id, platform, source_playlist_id, web_url, last_synced_at)
+  VALUES ('L1', 'netease', 'N1', 'https://music.163.com/#/playlist?id=N1', '2024-01-01T00:00:00.000Z');
+-- 目标行：linkSyncTarget 写入，富信息全 NULL → 回填 role='target'
+INSERT INTO local_playlist_sources (playlist_id, platform, source_playlist_id, last_synced_at)
+  VALUES ('L1', 'qqmusic', 'Q1', '2024-01-02T00:00:00.000Z');
+`);
+    runMigrations(legacy);
+    const rows = legacy
+      .prepare('SELECT platform, role FROM local_playlist_sources ORDER BY platform')
+      .all() as Array<{ platform: string; role: string }>;
+    expect(rows).toEqual([
+      { platform: 'netease', role: 'source' },
+      { platform: 'qqmusic', role: 'target' },
+    ]);
+    // 幂等：重复执行不报错、不回填覆盖
+    expect(() => runMigrations(legacy)).not.toThrow();
     legacy.close();
   });
 });

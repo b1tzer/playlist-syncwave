@@ -241,11 +241,18 @@ describe('localPlaylistStore — 本地歌单存储', () => {
     store.linkSyncTarget('x', 'netease', 'n1', '2024-01-02T00:00:00.000Z');
 
     const p = store.get('x');
-    // 反向关联可见：本地列表据此点亮平台 logo
+    // 反向关联可见：本地列表据此点亮平台 logo；v14 起带 role='target' 角色标记
     expect(p?.sources).toEqual([
-      { platform: 'netease', playlistId: 'n1', lastSyncedAt: '2024-01-02T00:00:00.000Z' },
+      {
+        platform: 'netease',
+        playlistId: 'n1',
+        lastSyncedAt: '2024-01-02T00:00:00.000Z',
+        role: 'target',
+      },
     ]);
     expect(store.listSources('x')).toHaveLength(1);
+    expect(store.listSyncTargets('x')).toHaveLength(1);
+    expect(store.listSyncTargets('x')[0].playlistId).toBe('n1');
     expect(store.findBySource('netease', 'n1')).toBe('x');
     // 本地歌单不是从平台导入：origin 与封面不受影响
     expect(p?.origin).toBeUndefined();

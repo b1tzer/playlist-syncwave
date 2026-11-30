@@ -50,7 +50,13 @@ export function markTaskDetailFailed(
   const byIndex = new Map(detail.map((d) => [d.index, d]));
   return queries.map((query, index) => {
     const existing = byIndex.get(index);
-    if (existing && existing.status !== 'failed' && existing.status !== 'skipped') {
+    // existed（目标歌单已有）不是未完成项：整体异常收敛时不改写为失败
+    if (
+      existing &&
+      existing.status !== 'failed' &&
+      existing.status !== 'skipped' &&
+      existing.status !== 'existed'
+    ) {
       return {
         ...existing,
         status: 'failed' as const,

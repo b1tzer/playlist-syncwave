@@ -25,6 +25,7 @@ const doneReport: SyncReport = {
   matched: 2,
   added: 2,
   failed: [],
+  skippedExisting: 0,
   choices: [],
   items: queries.map((q, i) => ({
     index: i,

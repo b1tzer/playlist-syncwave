@@ -25,6 +25,8 @@ export interface LocalPlaylistSource {
   coverUrl?: string;
   /** 最近一次从该来源增量同步的时间（ISO 字符串） */
   lastSyncedAt?: string;
+  /** source：平台歌单导入来源；target：同步到平台建单后的目标歌单（v14 起） */
+  role?: 'source' | 'target';
 }
 
 /** 平台歌单同步到本地的结果 */

@@ -1037,6 +1037,46 @@ describe('同步引擎 — 检查点与断点续写（定期保存/重启恢复�
     });
     expect(steps).toEqual([{ status: 'matched', songId: '2' }]);
   });
+
+  it('executeSync 增量 diff：skipExistingSongIds 命中的已有歌曲标记 existed 跳过写入', async () => {
+    const target = makeTarget({
+      晴天: [song('1', '晴天', '周杰伦')],
+      稻香: [song('2', '稻香', '周杰伦')],
+    });
+    const plan = await planSync(
+      [
+        { title: '晴天', artist: '周杰伦' },
+        { title: '稻香', artist: '周杰伦' },
+      ],
+      target,
+      { searchIntervalMs: 0 },
+    );
+    const report = await executeSync(plan, [], 'x', target, {
+      existingPlaylistId: 'pl-x',
+      skipExistingSongIds: new Set(['1']),
+    });
+    expect(report.skippedExisting).toBe(1);
+    expect(report.added).toBe(1);
+    // 只写入目标歌单还没有的歌曲
+    expect(target.addSongs).toHaveBeenCalledWith('pl-x', ['2']);
+    expect(report.items.find((i) => i.songId === '1')?.status).toBe('existed');
+  });
+
+  it('executeSync 增量 diff：全部已存在 → 不写入任何批次', async () => {
+    const target = makeTarget({
+      晴天: [song('1', '晴天', '周杰伦')],
+    });
+    const plan = await planSync([{ title: '晴天', artist: '周杰伦' }], target, {
+      searchIntervalMs: 0,
+    });
+    const report = await executeSync(plan, [], 'x', target, {
+      existingPlaylistId: 'pl-x',
+      skipExistingSongIds: new Set(['1']),
+    });
+    expect(report.skippedExisting).toBe(1);
+    expect(report.added).toBe(0);
+    expect(target.addSongs).not.toHaveBeenCalled();
+  });
 });
 
 describe('同名歌单检测与命名建议（建单前冲突提示）', () => {

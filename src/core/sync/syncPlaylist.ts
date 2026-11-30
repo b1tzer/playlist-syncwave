@@ -438,6 +438,20 @@ export async function executeSync(
     }
   }
 
+  // 增量更新：目标歌单已有的歌曲标记 existed 跳过写入（只写新增），明细实时广播
+  let skippedExisting = 0;
+  const existingIds = options.skipExistingSongIds;
+  if (existingIds && existingIds.size > 0) {
+    for (const it of items) {
+      if (it.status === 'matched' && typeof it.songId === 'string' && existingIds.has(it.songId)) {
+        it.status = 'existed';
+        it.message = '目标歌单已有该曲，跳过写入';
+        skippedExisting += 1;
+        options.onStep?.(it);
+      }
+    }
+  }
+
   // 写入顺序必须与文本清单一致：自动匹配与手动确认合并后，按原始输入 index 重排。
   // （先 matched 再 choices 的拼接会把需要手动选择的歌挪到末尾，打乱用户文本顺序）
   const pending: Array<{ query: MatchQuery; songId: string }> = items
@@ -455,6 +469,7 @@ export async function executeSync(
     matched: plan.matched.length,
     added: 0,
     failed,
+    skippedExisting,
     choices: [],
     items,
     firstGenre: plan.firstGenre,
@@ -556,6 +571,7 @@ export async function executeSync(
     matched: plan.matched.length,
     added,
     failed,
+    skippedExisting,
     choices: [],
     items,
     firstGenre: plan.firstGenre,
@@ -600,6 +616,7 @@ export async function resumeSync(
     matched: pending.length,
     added: addedSoFar,
     failed,
+    skippedExisting: 0,
     choices: [],
     items,
   };
@@ -708,6 +725,7 @@ export function choiceNeededReport(
     matched: plan.matched.length,
     added: 0,
     failed: plan.failed,
+    skippedExisting: 0,
     choices: plan.choices,
     items: plan.items,
     firstGenre: plan.firstGenre,
@@ -728,6 +746,7 @@ export function playlistConflictReport(
     matched: 0,
     added: 0,
     failed: [],
+    skippedExisting: 0,
     choices: [],
     items: [],
     playlistConflict: conflict,
@@ -758,6 +777,7 @@ export async function syncPlaylist(
       matched: 0,
       added: 0,
       failed: [],
+      skippedExisting: 0,
       choices: [],
       items: [],
     };
