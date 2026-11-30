@@ -234,6 +234,63 @@ CREATE INDEX IF NOT EXISTS idx_encyclopedia_mappings_lookup
       }
     },
   },
+  {
+    version: 15,
+    name: '同步明细行表：逐首落库不再整列重写 detail JSON，detail 列保留兼容读取',
+    up: (db) => {
+      if (!tableExists(db, 'sync_tasks')) return;
+      db.exec(`
+CREATE TABLE IF NOT EXISTS sync_task_items (
+  task_id TEXT NOT NULL REFERENCES sync_tasks(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT,
+  message TEXT,
+  song_id TEXT,
+  query_json TEXT NOT NULL,
+  matched_json TEXT,
+  PRIMARY KEY (task_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_sync_task_items_task ON sync_task_items (task_id);
+`);
+      // 存量回填：detail 列 JSON → 行表（JSON 解析失败按空处理，与读取侧同口径）
+      const rows = db
+        .prepare(`SELECT id, detail FROM sync_tasks WHERE detail IS NOT NULL AND detail != '[]'`)
+        .all() as Array<{ id: string; detail: string }>;
+      const insert = db.prepare(`
+INSERT OR REPLACE INTO sync_task_items
+  (task_id, position, status, reason, message, song_id, query_json, matched_json)
+VALUES (@taskId, @position, @status, @reason, @message, @songId, @queryJson, @matchedJson)
+`);
+      for (const row of rows) {
+        let items: Array<Record<string, unknown>> = [];
+        try {
+          const parsed: unknown = JSON.parse(row.detail);
+          if (Array.isArray(parsed)) items = parsed as Array<Record<string, unknown>>;
+        } catch {
+          continue;
+        }
+        for (const item of items) {
+          const status = typeof item.status === 'string' ? item.status : '';
+          if (!status) continue;
+          const query = typeof item.query === 'object' && item.query !== null ? item.query : {};
+          insert.run({
+            taskId: row.id,
+            position: Number(item.index) || 0,
+            status,
+            reason: typeof item.reason === 'string' ? item.reason : null,
+            message: typeof item.message === 'string' ? item.message : null,
+            songId: typeof item.songId === 'string' ? item.songId : null,
+            queryJson: JSON.stringify(query),
+            matchedJson:
+              item.matchedSong !== undefined && item.matchedSong !== null
+                ? JSON.stringify(item.matchedSong)
+                : null,
+          });
+        }
+      }
+    },
+  },
 ];
 
 /** 应用所有未执行的迁移（按版本序，每个迁移独立事务并记录版本） */

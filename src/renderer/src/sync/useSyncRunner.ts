@@ -1,16 +1,16 @@
 import { useCallback, useRef, useState } from 'react';
 import type { MatchQuery } from '@core/models/match';
-import type {
-  SyncItemResult,
-  SyncMatchedResource,
-  SyncReport,
-  SyncTaskRecord,
-} from '@core/models/sync';
+import type { SyncItemResult, SyncMatchedResource, SyncReport } from '@core/models/sync';
+import {
+  buildBaseTask,
+  createConcurrencyGate,
+  finalizeTaskOnError,
+  finalizeTaskOnReport,
+} from '@core/sync/syncRunner';
 import { createRendererLogger } from '../logging/rendererLogger';
 import { useI18n } from '../i18n';
 import { userFacingErrorMessage } from '../utils/ipcError';
 import { syncFailedText } from './helpers';
-import { deriveTaskCounts, markTaskDetailFailed } from '@core/sync/taskStats';
 import { useAppStore } from '../stores/appStore';
 
 const log = createRendererLogger('renderer.sync-runner');
@@ -35,7 +35,8 @@ interface RunSyncArgs {
 /**
  * 同步执行流程（建任务 → 进度/明细订阅 → 四种结果收敛与通知）。
  * 文本导入与歌单导入共用：调用方只负责准备 queries。
- * 任务表与待确认会话经 appStore 写入（单一写入源），不再经回调上传。
+ * 编排收敛逻辑在 core/sync/syncRunner.ts（纯函数，独立测试）；本 hook 只负责
+ * UI 状态（running/progress/report/error）与 IPC 接线。
  */
 export function useSyncRunner() {
   const { t, formatDateTime, formatDate } = useI18n();
@@ -43,8 +44,8 @@ export function useSyncRunner() {
   const [progress, setProgress] = useState<SyncRunnerProgress | null>(null);
   const [report, setReport] = useState<SyncReport | null>(null);
   const [error, setError] = useState('');
-  /** 在途任务计数：多选并发发起多个任务时，running 在所有任务结束后才复位（进度/互斥语义正确） */
-  const activeCountRef = useRef(0);
+  // 在途任务计数：多选并发发起多个任务时，running 在所有任务结束后才复位
+  const gateRef = useRef(createConcurrencyGate());
 
   const reset = useCallback(() => {
     setReport(null);
@@ -61,7 +62,7 @@ export function useSyncRunner() {
       reuseMatches,
     }: RunSyncArgs) => {
       const store = useAppStore.getState();
-      activeCountRef.current += 1;
+      gateRef.current.enter();
       setRunning(true);
       setError('');
       setReport(null);
@@ -69,28 +70,18 @@ export function useSyncRunner() {
 
       const taskId = `task-${crypto.randomUUID()}`;
       const now = new Date();
-      const createdAt = formatDateTime(now);
       const autoNameDate = formatDate(now);
-      const baseTask: SyncTaskRecord = {
-        id: taskId,
-        name: name || autoNameDate,
+      const baseTask = buildBaseTask({
+        taskId,
+        name,
+        autoNameDate,
+        createdAt: formatDateTime(now),
+        createdAtMs: now.getTime(),
         targetPlatform,
         source,
-        status: 'running',
-        total: queries.length,
-        added: 0,
-        failed: 0,
-        createdAt,
-        // 绝对时间戳：排序与展示的权威依据（展示层按当前时区实时格式化，改时区自动换算）
-        createdAtMs: now.getTime(),
-        progress: 0,
-        failedDetail: [],
-        detail: [],
-        // 原始输入随任务持久化：重新执行时直接复用
-        rawInput: queries,
-        // 来源本地歌单 id 随任务持久化：中断恢复完成后同样登记反向关联
+        queries,
         sourceLocalPlaylistId,
-      };
+      });
       store.upsertTask(baseTask);
 
       // 逐首明细实时累积（主进程 sync:step 广播），供同步历史详情清单展示
@@ -130,29 +121,20 @@ export function useSyncRunner() {
             choices: rep.choices.length,
             playlistConflict: rep.playlistConflict ? rep.playlistConflict.existingPlaylistId : '',
           });
-          const runningTask: SyncTaskRecord = {
-            ...baseTask,
-            name: rep.playlistName,
-            failed: rep.failed.length,
-            progress: 1,
-            failedDetail: rep.failed.map((f) => syncFailedText(t, f)),
-            detail: finalDetail,
-            // 先建单流程：等待确认时歌单已创建，中断恢复可直接续写
-            playlistId: rep.playlistId || undefined,
-          };
+          const { task: runningTask, pendingSession } = finalizeTaskOnReport(
+            baseTask,
+            syncTaskId,
+            targetPlatform,
+            rep,
+            finalDetail,
+            (f) => syncFailedText(t, f),
+          );
           useAppStore.getState().upsertTask(runningTask);
           // 会话进入 appStore：同名歌单冲突弹窗优先，逐首候选选择弹窗随后。
           // 并发多任务（多选同步）时确认弹窗排队：已有会话不覆盖，先到先弹，
           // 其余任务保持 running，可从同步历史「去确认」恢复
-          if (useAppStore.getState().pendingConfirm === null) {
-            useAppStore.getState().setPendingConfirm({
-              syncTaskId,
-              task: runningTask,
-              target: targetPlatform,
-              kind: rep.playlistConflict ? 'playlist-conflict' : 'songs',
-              choices: rep.choices,
-              ...(rep.playlistConflict ? { playlistConflict: rep.playlistConflict } : {}),
-            });
+          if (pendingSession && useAppStore.getState().pendingConfirm === null) {
+            useAppStore.getState().setPendingConfirm(pendingSession);
           } else {
             log.info('runner.confirm-queued', '已有待确认会话，任务挂起等待「去确认」', {
               targetPlatform,
@@ -167,75 +149,47 @@ export function useSyncRunner() {
             targetPlatform,
             added: rep.added,
           });
-          useAppStore.getState().upsertTask({
-            ...baseTask,
-            name: rep.playlistName,
-            status: 'stopped',
-            added: rep.added,
-            failed: rep.failed.length,
-            progress: 1,
-            failedDetail: rep.failed.map((f) => syncFailedText(t, f)),
-            detail: finalDetail,
-            // 停止时可能已建单并写入部分批次：保留歌单 ID，重启后可续写
-            playlistId: rep.playlistId || undefined,
-          });
-          // 结果由任务中心在任务卡上原地更新呈现，执行方不再弹 toast
+          useAppStore
+            .getState()
+            .upsertTask(
+              finalizeTaskOnReport(baseTask, syncTaskId, targetPlatform, rep, finalDetail, (f) =>
+                syncFailedText(t, f),
+              ).task,
+            );
           return;
         }
 
         setReport(rep);
-        // 先建单流程：歌单已创建即为成功；空歌单（0 写入）如实提示，不再虚报失败
-        const ok = rep.playlistId !== '';
         log.info('runner.done', '同步结束', {
           targetPlatform,
           playlistId: rep.playlistId,
           added: rep.added,
           failed: rep.failed.length,
         });
-        // 终态计数以最终明细为权威口径：行摘要与展开明细永远一致
-        const counts = deriveTaskCounts(finalDetail, {
-          added: rep.added,
-          failed: rep.failed.length,
-        });
-        useAppStore.getState().upsertTask({
-          ...baseTask,
-          name: rep.playlistName,
-          status: ok ? 'done' : 'failed',
-          added: counts.added,
-          failed: counts.failed,
-          progress: 1,
-          failedDetail: rep.failed.map((f) => syncFailedText(t, f)),
-          detail: finalDetail,
-          playlistId: rep.playlistId || undefined,
-        });
+        useAppStore
+          .getState()
+          .upsertTask(
+            finalizeTaskOnReport(baseTask, syncTaskId, targetPlatform, rep, finalDetail, (f) =>
+              syncFailedText(t, f),
+            ).task,
+          );
       } catch (e) {
         // 错误文案源头友好化：剥离 IPC 包装，技术性报错回退通用文案。
         // 此后 msg 进入任务记录（failedDetail/明细/落库）与 toast，展示侧不再出现原始异常。
         const msg = userFacingErrorMessage(e, t('sync.failedGeneric'));
         log.error('runner.failed', '同步失败', e, { targetPlatform });
         setError(msg);
-        // 失败结果由任务中心在任务卡上原地更新呈现，执行方不再弹 toast
-        // 整体异常：明细收敛为全失败，与 failed=total 标量自洽（保留 query 供重新执行）
-        const failedDetail = markTaskDetailFailed([...detailRef], queries, msg);
-        useAppStore.getState().upsertTask({
-          ...baseTask,
-          status: 'failed',
-          added: 0,
-          failed: queries.length,
-          progress: 1,
-          failedDetail: [msg],
-          detail: failedDetail,
-        });
+        useAppStore
+          .getState()
+          .upsertTask(finalizeTaskOnError(baseTask, [...detailRef], queries, msg));
       } finally {
         offProgress();
         offStep();
         // 并发多任务：所有任务结束后才复位 running/进度（互斥与进度区语义正确）
-        activeCountRef.current -= 1;
-        if (activeCountRef.current <= 0) {
-          activeCountRef.current = 0;
+        gateRef.current.leave(() => {
           setRunning(false);
           setProgress(null);
-        }
+        });
       }
     },
     [t, formatDateTime, formatDate],

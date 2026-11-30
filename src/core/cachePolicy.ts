@@ -1,7 +1,7 @@
 /** 歌单缓存刷新策略（主进程服务与渲染层共用） */
 
 /**
- * 歌单缓存数据 schema 版本：平台字段映射调整后 +1。
+ * 歌单缓存数据 schema 基线版本：平台字段映射调整后 +1。
  * 读取缓存时版本不匹配不清空数据：旧缓存仍兜底展示（视为过期），
  * 立即后台重新验证并用新格式数据覆盖。
  * v2→v3：酷狗映射修正后，早期版本按平台记录版本导致同平台旧歌单缓存残留。
@@ -10,7 +10,20 @@
  * v5→v6：封面 URL 统一升级 https（打包版 CSP 只放行 https 图片），旧缓存 http 封面需重新验证。
  * v6→v7：歌曲缓存补次级标识列（songMid/albumMid/singerIds），百科歌词/发行时间定位需要，旧缓存缺标识需重新验证。
  */
-export const PLAYLIST_CACHE_SCHEMA_VERSION = 7;
+export const PLAYLIST_CACHE_SCHEMA_BASE_VERSION = 7;
+
+/**
+ * 平台级 schema 版本覆盖：仅单个平台的字段映射变化时只 bump 该平台
+ * （如 `{ qqmusic: 8 }`），只有该平台的缓存重验，不再全平台作废。
+ * 各平台映射/过滤规则变更时，优先在此登记平台级版本，只有跨平台协议
+ * 变化（如 https 封面）才 bump 基线版本。
+ */
+export const PLAYLIST_CACHE_SCHEMA_BY_PLATFORM: Readonly<Record<string, number>> = {};
+
+/** 取平台的缓存 schema 版本（未覆盖时用基线版本） */
+export function playlistCacheSchemaVersion(platform: string): number {
+  return PLAYLIST_CACHE_SCHEMA_BY_PLATFORM[platform] ?? PLAYLIST_CACHE_SCHEMA_BASE_VERSION;
+}
 
 /**
  * 歌单列表重新验证间隔：TTL 内直接返回缓存不请求接口；

@@ -1,6 +1,6 @@
 import type { MatchQuery } from '@core/models/match';
 import type { SyncItemResult, SyncTaskRecord, SyncTaskStatus } from '@core/models/sync';
-import type { SqliteDb } from './sqlite';
+import { withTransaction, type SqliteDb } from './sqlite';
 
 interface TaskRow {
   id: string;
@@ -19,6 +19,17 @@ interface TaskRow {
   raw_input: string;
   playlist_id: string;
   source_local_playlist_id: string | null;
+}
+
+interface ItemRow {
+  task_id: string;
+  position: number;
+  status: string;
+  reason: string | null;
+  message: string | null;
+  song_id: string | null;
+  query_json: string;
+  matched_json: string | null;
 }
 
 const INTERRUPTED_DETAIL = ['任务中断：应用在同步完成前退出'];
@@ -55,6 +66,12 @@ ON CONFLICT(id) DO UPDATE SET
   END
 `;
 
+const INSERT_ITEM_SQL = `
+INSERT OR REPLACE INTO sync_task_items
+  (task_id, position, status, reason, message, song_id, query_json, matched_json)
+VALUES (@taskId, @position, @status, @reason, @message, @songId, @queryJson, @matchedJson)
+`;
+
 function parseStringArray(raw: string): string[] {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -87,24 +104,46 @@ function parseRawInput(raw: string | undefined): MatchQuery[] {
   return [];
 }
 
-function rowToTask(row: TaskRow): SyncTaskRecord {
+/** 明细行表 → 领域对象（读侧主路径：逐首落库后 detail JSON 列可能陈旧） */
+function itemRowToItem(row: ItemRow): SyncItemResult {
+  let query: MatchQuery = { title: '', artist: '' };
+  try {
+    const parsed: unknown = JSON.parse(row.query_json);
+    if (typeof parsed === 'object' && parsed !== null) query = parsed as MatchQuery;
+  } catch {
+    // 行损坏按最小查询处理（展示降级，不抛）
+  }
+  const item: SyncItemResult = {
+    index: row.position,
+    query,
+    status: row.status as SyncItemResult['status'],
+  };
+  if (row.reason) item.reason = row.reason as SyncItemResult['reason'];
+  if (row.message) item.message = row.message;
+  if (row.song_id) item.songId = row.song_id;
+  if (row.matched_json) {
+    try {
+      const parsed: unknown = JSON.parse(row.matched_json);
+      if (typeof parsed === 'object' && parsed !== null) {
+        item.matchedSong = parsed as SyncItemResult['matchedSong'];
+      }
+    } catch {
+      // 忽略损坏的匹配信息
+    }
+  }
+  return item;
+}
+
+function itemToRow(taskId: string, item: SyncItemResult): Record<string, unknown> {
   return {
-    id: row.id,
-    name: row.name,
-    targetPlatform: row.target_platform,
-    source: row.source,
-    status: row.status,
-    total: row.total,
-    added: row.added,
-    failed: row.failed,
-    createdAt: row.created_at,
-    createdAtMs: row.created_at_ms,
-    progress: row.progress,
-    failedDetail: parseStringArray(row.failed_detail),
-    detail: parseDetail(row.detail),
-    rawInput: parseRawInput(row.raw_input),
-    playlistId: row.playlist_id || undefined,
-    sourceLocalPlaylistId: row.source_local_playlist_id || undefined,
+    taskId,
+    position: item.index,
+    status: item.status,
+    reason: item.reason ?? null,
+    message: item.message ?? null,
+    songId: item.songId ?? null,
+    queryJson: JSON.stringify(item.query),
+    matchedJson: item.matchedSong ? JSON.stringify(item.matchedSong) : null,
   };
 }
 
@@ -127,17 +166,89 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
   raw_input TEXT NOT NULL DEFAULT '[]',
   playlist_id TEXT NOT NULL DEFAULT '',
   source_local_playlist_id TEXT
-)
+);
+CREATE TABLE IF NOT EXISTS sync_task_items (
+  task_id TEXT NOT NULL REFERENCES sync_tasks(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT,
+  message TEXT,
+  song_id TEXT,
+  query_json TEXT NOT NULL,
+  matched_json TEXT,
+  PRIMARY KEY (task_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_sync_task_items_task ON sync_task_items (task_id);
 `);
 
+  const upsertStmt = db.prepare(UPSERT_SQL);
+  const insertItemStmt = db.prepare(INSERT_ITEM_SQL);
+  const deleteItemsStmt = db.prepare('DELETE FROM sync_task_items WHERE task_id = ?');
+
+  /** 主行 + 明细行表全量替换（事务内） */
+  const replaceTaskTx = (task: SyncTaskRecord): void => {
+    upsertStmt.run({
+      id: task.id,
+      name: task.name,
+      targetPlatform: task.targetPlatform,
+      source: task.source,
+      status: task.status,
+      total: task.total,
+      added: task.added,
+      failed: task.failed,
+      createdAt: task.createdAt,
+      createdAtMs: task.createdAtMs ?? 0,
+      progress: task.progress,
+      failedDetail: JSON.stringify(task.failedDetail),
+      detail: JSON.stringify(task.detail),
+      rawInput: JSON.stringify(task.rawInput ?? []),
+      playlistId: task.playlistId ?? '',
+      sourceLocalPlaylistId: task.sourceLocalPlaylistId ?? null,
+    });
+    deleteItemsStmt.run(task.id);
+    for (const item of task.detail) {
+      insertItemStmt.run(itemToRow(task.id, item));
+    }
+  };
+
+  /** 明细读取：行表有该任务的行即为权威（逐首落库只写行表）；无行回退 detail JSON（迁移前老任务） */
+  const loadDetail = (taskId: string, detailJson: string): SyncItemResult[] => {
+    const itemRows = db
+      .prepare('SELECT * FROM sync_task_items WHERE task_id = ? ORDER BY position')
+      .all(taskId) as ItemRow[];
+    if (itemRows.length > 0) return itemRows.map(itemRowToItem);
+    return parseDetail(detailJson);
+  };
+
   return {
-    /** 新增或更新一条任务记录 */
+    /** 新增或更新一条任务记录（主行 + 明细行表全量替换，事务内） */
     upsertTask(task: SyncTaskRecord): void {
-      db.prepare(UPSERT_SQL).run({
+      withTransaction(db, () => replaceTaskTx(task));
+    },
+
+    /**
+     * 单行明细落库（同步执行中的逐首高频路径）：
+     * 只写行表一行，不再整列重写 detail JSON；主行进度等字段由调用方节流写。
+     */
+    upsertTaskItem(taskId: string, item: SyncItemResult): void {
+      insertItemStmt.run(itemToRow(taskId, item));
+    },
+
+    /**
+     * 只更新主行标量字段（进度/计数/状态等节流路径）：
+     * 不写 detail JSON 列、不动明细行表，避免进度节流落库退化为全量重写。
+     */
+    updateTaskFields(task: SyncTaskRecord): void {
+      db.prepare(
+        `UPDATE sync_tasks SET
+           name = @name, status = @status, total = @total, added = @added, failed = @failed,
+           created_at = @createdAt, created_at_ms = @createdAtMs, progress = @progress,
+           failed_detail = @failedDetail, raw_input = @rawInput, playlist_id = @playlistId,
+           source_local_playlist_id = @sourceLocalPlaylistId
+         WHERE id = @id`,
+      ).run({
         id: task.id,
         name: task.name,
-        targetPlatform: task.targetPlatform,
-        source: task.source,
         status: task.status,
         total: task.total,
         added: task.added,
@@ -146,7 +257,6 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
         createdAtMs: task.createdAtMs ?? 0,
         progress: task.progress,
         failedDetail: JSON.stringify(task.failedDetail),
-        detail: JSON.stringify(task.detail),
         rawInput: JSON.stringify(task.rawInput ?? []),
         playlistId: task.playlistId ?? '',
         sourceLocalPlaylistId: task.sourceLocalPlaylistId ?? null,
@@ -155,8 +265,11 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
 
     /** 按 id 查询单条任务（不存在返回 null） */
     getTask(id: string): SyncTaskRecord | null {
-      const row = db.prepare('SELECT * FROM sync_tasks WHERE id = ?').get(id) as TaskRow | undefined;
-      return row ? rowToTask(row) : null;
+      const row = db.prepare('SELECT * FROM sync_tasks WHERE id = ?').get(id) as
+        | TaskRow
+        | undefined;
+      if (!row) return null;
+      return rowToTask(row);
     },
 
     /**
@@ -170,14 +283,20 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
       return rows.map(rowToTask);
     },
 
-    /** 删除单条任务 */
+    /** 删除单条任务（明细行表显式删除：better-sqlite3 默认不开启外键级联） */
     removeTask(id: string): void {
-      db.prepare('DELETE FROM sync_tasks WHERE id = ?').run(id);
+      withTransaction(db, () => {
+        db.prepare('DELETE FROM sync_task_items WHERE task_id = ?').run(id);
+        db.prepare('DELETE FROM sync_tasks WHERE id = ?').run(id);
+      });
     },
 
     /** 清空全部任务 */
     clearTasks(): void {
-      db.prepare('DELETE FROM sync_tasks').run();
+      withTransaction(db, () => {
+        db.prepare('DELETE FROM sync_task_items').run();
+        db.prepare('DELETE FROM sync_tasks').run();
+      });
     },
 
     /** 把「running」残留状态（上次异常退出）归为 interrupted，并写入中断原因 */
@@ -215,6 +334,27 @@ CREATE TABLE IF NOT EXISTS sync_tasks (
       return result.changes;
     },
   };
+
+  function rowToTask(row: TaskRow): SyncTaskRecord {
+    return {
+      id: row.id,
+      name: row.name,
+      targetPlatform: row.target_platform,
+      source: row.source,
+      status: row.status,
+      total: row.total,
+      added: row.added,
+      failed: row.failed,
+      createdAt: row.created_at,
+      createdAtMs: row.created_at_ms,
+      progress: row.progress,
+      failedDetail: parseStringArray(row.failed_detail),
+      detail: loadDetail(row.id, row.detail),
+      rawInput: parseRawInput(row.raw_input),
+      playlistId: row.playlist_id || undefined,
+      sourceLocalPlaylistId: row.source_local_playlist_id || undefined,
+    };
+  }
 }
 
 export type SyncHistoryStore = ReturnType<typeof createSyncHistoryStore>;

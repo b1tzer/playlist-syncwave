@@ -110,7 +110,7 @@ describe('runMigrations — 版本化迁移', () => {
     const version = fresh.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as {
       v: number;
     };
-    expect(version.v).toBe(14);
+    expect(version.v).toBe(15);
     // 迁移不建业务表：建表仍由各 Store 负责
     const tables = fresh
       .prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)

@@ -20,15 +20,15 @@ export interface AppDatabase {
   playlistCache: PlaylistCacheStore;
   localPlaylists: LocalPlaylistStore;
   encyclopedia: EncyclopediaStore;
+  /**
+   * 取出待恢复的 running 任务快照（一次性消费）：上次异常退出残留、finalizeInterrupted
+   * 归因前捕获。初始化时已消费过再取返回空数组——快照随实例存在，
+   * 取代「模块级变量 + 独立函数」的隐式调用时序。
+   */
+  takePendingResumeTasks(): SyncTaskRecord[];
 }
 
 let instance: AppDatabase | null = null;
-
-/**
- * 上次异常退出留下的 running 任务快照（finalizeInterrupted 归因前捕获）：
- * app ready 后由恢复执行流程消费，实现「重启自动继续执行」。
- */
-let pendingResumeSnapshot: SyncTaskRecord[] = [];
 
 /** 旧版 sync-history.db 存在时，把数据搬到 app.db 后删除旧文件 */
 function migrateLegacyHistory(db: SqliteDb): void {
@@ -72,29 +72,25 @@ export function getDatabase(): AppDatabase {
     db.pragma?.('journal_mode = WAL');
     // 版本化 schema 迁移先行（存量库结构演进，幂等）
     runMigrations(db);
+    const syncHistory = createSyncHistoryStore(db);
+    // 旧库数据迁移（幂等：旧文件删掉后不再执行）
+    migrateLegacyHistory(db);
+    // 先快照 running 残留（供恢复执行），再归因：无法自动恢复的任务由恢复流程补充失败原因
+    const pendingResume = syncHistory.listTasks().filter((t) => t.status === 'running');
+    syncHistory.finalizeInterrupted();
     instance = {
-      syncHistory: createSyncHistoryStore(db),
+      syncHistory,
       settings: createSettingsStore(db),
       mappings: createMappingStore(db),
       playlistCache: createPlaylistCacheStore(db),
       localPlaylists: createLocalPlaylistStore(db),
       encyclopedia: createEncyclopediaStore(db),
+      takePendingResumeTasks: () => {
+        const tasks = pendingResume;
+        pendingResume.length = 0;
+        return tasks;
+      },
     };
-    // 旧库数据迁移（幂等：旧文件删掉后不再执行）
-    migrateLegacyHistory(db);
-    // 先快照 running 残留（供恢复执行），再归因：无法自动恢复的任务由恢复流程补充失败原因
-    pendingResumeSnapshot = instance.syncHistory.listTasks().filter((t) => t.status === 'running');
-    instance.syncHistory.finalizeInterrupted();
   }
   return instance;
-}
-
-/**
- * 取出待恢复的 running 任务快照（一次性消费）。
- * 必须在 getDatabase 初始化之后调用：快照在 finalizeInterrupted 归因前捕获。
- */
-export function takePendingResumeTasks(): SyncTaskRecord[] {
-  const tasks = pendingResumeSnapshot;
-  pendingResumeSnapshot = [];
-  return tasks;
 }

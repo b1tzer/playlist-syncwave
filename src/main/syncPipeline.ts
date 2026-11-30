@@ -745,17 +745,30 @@ export function createTaskCheckpoint(taskId: string) {
 
   const persist = (patch: Partial<SyncTaskRecord>): void => {
     current = { ...current, ...patch };
-    getDatabase().syncHistory.upsertTask(current);
+    const store = getDatabase().syncHistory;
+    if (patch.detail) {
+      // 明细变化（终态/恢复写回）：主行 + 行表全量同步
+      store.upsertTask(current);
+    } else {
+      // 标量变化（进度/计数/状态）：只写主行，不动明细行表
+      store.updateTaskFields(current);
+    }
     broadcastSync('sync-history:task-updated', current);
   };
 
   return {
-    /** 逐首明细实时落库（同 index 覆盖） */
+    /**
+     * 逐首明细实时落库（同 index 覆盖）：
+     * 明细走行表单行 upsert（不再整列重写 detail JSON），
+     * 主行字段（进度等）由 onProgress/onCheckpoint 节流写入；广播仍携带内存全量明细。
+     */
     onStep(item: SyncItemResult): void {
       const idx = detailRef.findIndex((d) => d.index === item.index);
       if (idx === -1) detailRef.push(item);
       else detailRef[idx] = item;
-      persist({ detail: [...detailRef] });
+      current = { ...current, detail: [...detailRef] };
+      getDatabase().syncHistory.upsertTaskItem(taskId, item);
+      broadcastSync('sync-history:task-updated', current);
     },
     /** 进度节流落库 */
     onProgress(ratio: number): void {

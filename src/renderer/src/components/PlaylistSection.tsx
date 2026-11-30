@@ -5,16 +5,14 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import type { PlatformPlaylist, PlatformSong } from '@core/models/platform';
+import type { PlatformPlaylist } from '@core/models/platform';
 import type { LocalPlaylist } from '@core/models/localPlaylist';
-import type { MatchQuery } from '@core/models/match';
-import { VISIBLE_REFRESH_CHECK_MS } from '@core/cachePolicy';
 import { toM3u } from '@core/export/toM3u';
 import { toCsv } from '@core/export/toCsv';
 import { createRendererLogger } from '../logging/rendererLogger';
 import { useI18n } from '../i18n';
 import { useSyncRunner } from '../sync/useSyncRunner';
-import { songDupKey } from '../sync/helpers';
+import { usePlaylistSync } from '../hooks/usePlaylistSync';
 import SongList from './SongList';
 import SongSearchPanel from './SongSearchPanel';
 import PlatformLogo from './PlatformLogo';
@@ -28,6 +26,7 @@ import PlaylistSelectionStatus from './PlaylistSelectionStatus';
 import PlaylistDeleteDialog from './PlaylistDeleteDialog';
 import { buildPlaylistMenuEntries } from './buildPlaylistMenu';
 import { usePlaylistMultiSelect } from '../hooks/usePlaylistMultiSelect';
+import { usePlaylistData } from '../hooks/usePlaylistData';
 import { selectConfiguredPlatforms, useAppStore } from '../stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useKeepAliveActive } from './KeepAlive';
@@ -38,13 +37,6 @@ import CoverImage from './CoverImage';
 
 const log = createRendererLogger('renderer.playlist');
 
-/** 歌单列表滚动分页大小 */
-const PLAYLIST_PAGE_SIZE = 200;
-/** 歌曲列表滚动分页大小 */
-const SONG_PAGE_SIZE = 200;
-/** 拉取超过该时长未完成：待显示区域提示网络延迟（loading 结束自动复位） */
-const SLOW_FETCH_THRESHOLD_MS = 3_000;
-
 export default function PlaylistSection() {
   const { t } = useI18n();
   // 视图可见性经 KeepAlive context 下发：隐藏时暂停轮询与可见性刷新，避免后台重复 IPC
@@ -54,6 +46,7 @@ export default function PlaylistSection() {
   const searchQuery = useAppStore((s) => s.search);
   const pendingConfirm = useAppStore((s) => s.pendingConfirm);
   const [active, setActive] = useState<string>('');
+  const [activeId, setActiveId] = useState<string | null>(null);
 
   // 平台列表动态变化时，校正当前选中的平台（'local' 为本地歌单标签，不参与校正）
   useEffect(() => {
@@ -61,52 +54,45 @@ export default function PlaylistSection() {
       setActive(platforms[0]?.id ?? '');
     }
   }, [platforms, active]);
-  const [playlists, setPlaylists] = useState<PlatformPlaylist[]>([]);
-  const [playlistTotal, setPlaylistTotal] = useState(0);
-  const [songs, setSongs] = useState<PlatformSong[]>([]);
-  const [songTotal, setSongTotal] = useState(0);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  // 滚动分页加载防重入（歌单/歌曲共用）
-  const loadingMoreRef = useRef(false);
-  const [refreshing, setRefreshing] = useState(false);
-  /** 拉取超过阈值仍未完成：待显示区域提示网络延迟（转圈动效常驻） */
-  const [slowLoading, setSlowLoading] = useState(false);
 
-  // --- 缓存兜底 + 后台重新验证的行级更新 ---
-  /** 后台重新验证后有变化的歌单行 id（行级高亮动画，结束后移除） */
-  const [listFlashIds, setListFlashIds] = useState<Set<string>>(new Set());
-  /** 后台重新验证后有变化的歌曲行 id（行级高亮动画，结束后移除） */
-  const [songFlashIds, setSongFlashIds] = useState<Set<string>>(new Set());
-  /** 当前歌单列表是否有数据：有缓存兜底时静默刷新，仅首次无数据时显示整区 loading */
-  const playlistsRef = useRef<PlatformPlaylist[]>([]);
-  useEffect(() => {
-    playlistsRef.current = playlists;
-  }, [playlists]);
-  /** 当前歌曲数据所属歌单：同歌单重开有缓存兜底，跨歌单切换才显示整区 loading */
-  const songsPlaylistIdRef = useRef<string | null>(null);
-  /** activeId 镜像：可见性刷新回调里读取当前歌单，避免闭包 stale */
-  const activeIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    activeIdRef.current = activeId;
-  }, [activeId]);
-
-  const clearListFlash = (id: string) => {
-    setListFlashIds((prev) => {
-      if (!prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  };
-  const clearSongFlash = (id: string) => {
-    setSongFlashIds((prev) => {
-      if (!prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  };
+  const {
+    playlists,
+    playlistTotal,
+    songs,
+    songTotal,
+    loading,
+    slowLoading,
+    refreshing,
+    listFlashIds,
+    songFlashIds,
+    clearListFlash,
+    clearSongFlash,
+    fetchPlaylists,
+    fetchSongs,
+    loadMorePlaylists,
+    loadMoreSongs,
+    handleRefresh: refreshPlaylists,
+    patchPlaylistName,
+    removePlaylistLocally,
+    removeSongsLocally,
+    addSongLocally,
+  } = usePlaylistData({
+    platform: active,
+    loggedIn: active !== '' && active !== 'local' && platforms.some((p) => p.id === active),
+    visible,
+    activePlaylistId: activeId,
+    t,
+    onSelectionPrune: (validIds) => {
+      setSelectedIds((prev) => {
+        const next = new Set([...prev].filter((id) => validIds.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
+    },
+    onAutoOpen: (id) => {
+      setActiveId(id);
+      setRenamingId(null);
+    },
+  });
 
   // --- 右键菜单 ---
   const [menu, setMenu] = useState<{
@@ -115,9 +101,16 @@ export default function PlaylistSection() {
     entries: ContextMenuEntry[];
   } | null>(null);
 
-  // --- 跨平台歌单同步状态（gathering 为拉取源歌单歌曲阶段） ---
-  const [gathering, setGathering] = useState(false);
+  // --- 跨平台歌单同步（编排在 hooks/usePlaylistSync） ---
   const { run, running: syncRunning, progress: syncProgress } = useSyncRunner();
+  const { gathering, handleSyncTo } = usePlaylistSync({
+    sourcePlatform: active,
+    playlists,
+    platforms,
+    locked: syncRunning || pendingConfirm !== null,
+    run,
+    t,
+  });
 
   // --- 歌单管理操作状态 ---
   const [renameDraft, setRenameDraft] = useState('');
@@ -186,313 +179,34 @@ export default function PlaylistSection() {
       p.id !== active && operationAllowed(p, 'createPlaylist') && operationAllowed(p, 'addSongs'),
   );
 
-  const fetchPlaylists = useCallback(
-    async (force = false, silent = false) => {
-      if (!loggedIn) return;
-      // 有缓存兜底时静默返回（不显示整区 loading），后台重新验证经事件推送行级更新
-      if (playlistsRef.current.length === 0) setLoading(true);
-      try {
-        const res = await window.electronAPI.platforms.userPlaylistsPage(
-          active,
-          0,
-          PLAYLIST_PAGE_SIZE,
-          force,
-          silent,
-        );
-        log.info('playlist.list.fetch', '拉取歌单列表第一页', {
-          platform: active,
-          count: res.items.length,
-          total: res.total,
-          fromCache: res.fromCache,
-          stale: res.stale === true,
-          force,
-        });
-        setPlaylists(res.items);
-        setPlaylistTotal(res.total);
-        playlistsPlatformRef.current = active;
-        // 刷新后剔除已不存在的选择
-        setSelectedIds((prev) => {
-          const ids = new Set(res.items.map((p) => p.id));
-          const next = new Set([...prev].filter((id) => ids.has(id)));
-          return next.size === prev.size ? prev : next;
-        });
-      } catch (e) {
-        log.error('playlist.list.fetch-failed', '拉取歌单列表失败', e, { platform: active });
-        notifyError(e, t('playlist.fetchFailed'));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [active, loggedIn, t],
-  );
-
-  // 歌单列表后台重新验证完成：整份数据替换 + 变化行行级高亮（不整区 loading、不动其他行）
+  // 平台切换：重置交互状态（数据与刷新由 usePlaylistData 内部随 platform 变化处理）
   useEffect(() => {
-    // preload 与渲染层版本不同步时（如 dev 下 preload 未重载）可选调用降级，避免白屏
-    const off = window.electronAPI.platforms.onPlaylistsRefreshed?.((e) => {
-      if (e.platform !== active) return;
-      // unchanged：主进程已刷新时间参数，无需动作；failed：保留缓存兜底，静默
-      if (e.status !== 'updated' || !e.data) return;
-      log.info('playlist.list.refreshed', '歌单列表后台重新验证完成', {
-        platform: e.platform,
-        changed: e.changedIds?.length ?? 0,
-        added: e.addedIds?.length ?? 0,
-        removed: e.removedIds?.length ?? 0,
-      });
-      setPlaylists(e.data);
-      setPlaylistTotal(e.data.length);
-      const flash = new Set([...(e.changedIds ?? []), ...(e.addedIds ?? [])]);
-      if (flash.size > 0) setListFlashIds(flash);
-      // 剔除已不存在的选择
-      setSelectedIds((prev) => {
-        const ids = new Set(e.data!.map((p) => p.id));
-        const next = new Set([...prev].filter((id) => ids.has(id)));
-        return next.size === prev.size ? prev : next;
-      });
-    });
-    return off ?? (() => {});
-  }, [active]);
-
-  /** 滚动到底部时加载下一页歌单 */
-  const loadMorePlaylists = async () => {
-    if (!loggedIn || loadingMoreRef.current) return;
-    loadingMoreRef.current = true;
-    try {
-      const res = await window.electronAPI.platforms.userPlaylistsPage(
-        active,
-        playlists.length,
-        PLAYLIST_PAGE_SIZE,
-      );
-      setPlaylists((prev) => {
-        const known = new Set(prev.map((p) => p.id));
-        return [...prev, ...res.items.filter((p) => !known.has(p.id))];
-      });
-      setPlaylistTotal(res.total);
-      log.debug('playlist.list.load-more', '加载更多歌单', {
-        platform: active,
-        loaded: playlists.length + res.items.length,
-        total: res.total,
-      });
-    } catch (e) {
-      log.error('playlist.list.load-more-failed', '加载更多歌单失败', e, { platform: active });
-    } finally {
-      loadingMoreRef.current = false;
-    }
-  };
-
-  // 各平台上次打开的歌单 id：切回平台时恢复上次选择，而非重新打开第一个
-  const lastOpenedRef = useRef<Record<string, string>>({});
-  // 已执行自动打开的「平台 → 歌单 id」：防止列表分页/刷新时重复触发
-  const autoOpenedRef = useRef<Record<string, string>>({});
-  // 当前歌单列表所属平台：防止切换平台瞬间用旧列表误打开
-  const playlistsPlatformRef = useRef('');
-
-  useEffect(() => {
-    setPlaylists([]);
-    setPlaylistTotal(0);
-    setSongs([]);
-    setSongTotal(0);
     setActiveId(null);
     setSelectedIds(new Set());
     setMenu(null);
     setRenamingId(null);
     setCreating(false);
     setCreateDraft('');
-    setListFlashIds(new Set());
-    setSongFlashIds(new Set());
-    songsPlaylistIdRef.current = null;
-    autoOpenedRef.current = {};
-    void fetchPlaylists();
-  }, [fetchPlaylists]);
+  }, [active]);
 
   // 手动强制刷新：主进程等待真实请求完成才返回，期间按钮置灰，完成后恢复可点
   const handleRefresh = async () => {
     if (refreshing || syncRunning) return;
     log.info('playlist.list.refresh', '手动强制刷新歌单列表', { platform: active });
-    setRefreshing(true);
-    await fetchPlaylists(true);
-    setRefreshing(false);
+    await refreshPlaylists();
   };
 
   const openPlaylist = useCallback(
-    async (id: string) => {
-      // 记录该平台最后打开的歌单，切回时恢复
-      lastOpenedRef.current[active] = id;
+    (id: string) => {
       setActiveId(id);
-      // 跨歌单切换才显示整区 loading；同歌单重开有缓存兜底，静默返回后经事件行级更新
-      if (songsPlaylistIdRef.current !== id) setLoading(true);
       // 切换歌单时重置管理操作状态；搜索会话由 SongSearchPanel 的 key={id} 重挂载重置
       setRenamingId(null);
-      try {
-        // 打开即静默强制重新验证一次（令牌桶约束，桶允许才请求接口）：先缓存兜底展示，
-        // 后台验证完成后经事件推送行级更新
-        const res = await window.electronAPI.platforms.playlistSongsPage(
-          active,
-          id,
-          0,
-          SONG_PAGE_SIZE,
-          true,
-          true,
-        );
-        log.info('playlist.songs.fetch', '拉取歌单歌曲第一页', {
-          platform: active,
-          playlistId: id,
-          count: res.items.length,
-          total: res.total,
-          fromCache: res.fromCache,
-          stale: res.stale === true,
-        });
-        songsPlaylistIdRef.current = id;
-        setSongs(res.items);
-        setSongTotal(res.total);
-      } catch (e) {
-        log.error('playlist.songs.fetch-failed', '拉取歌曲失败', e, {
-          platform: active,
-          playlistId: id,
-        });
-        notifyError(e, t('playlist.fetchSongsFailed'));
-      } finally {
-        setLoading(false);
-      }
+      // 打开即静默强制重新验证一次（令牌桶约束，桶允许才请求接口）：先缓存兜底展示，
+      // 后台验证完成后经事件推送行级更新；数据拉取与 loading 语义由 usePlaylistData 处理
+      void fetchSongs(id, true, true);
     },
-    [active, t],
+    [fetchSongs],
   );
-
-  // --- 可见性驱动刷新：只在用户看得到的时候更新，显示与更新两条线 ---
-  // 进入歌单页（挂载）、窗口重新聚焦、切回前台 → 静默强制重新验证一次（令牌桶约束）；
-  // 打开期间每 VISIBLE_REFRESH_CHECK_MS 检查一次缓存是否过期（过期才请求接口）。
-  const refreshVisible = useCallback(() => {
-    if (!loggedIn) return;
-    log.debug('playlist.visible-refresh', '可见性驱动刷新', { platform: active });
-    void fetchPlaylists(true, true);
-    const playlistId = activeIdRef.current;
-    if (playlistId) {
-      void window.electronAPI.platforms.playlistSongsPage(
-        active,
-        playlistId,
-        0,
-        SONG_PAGE_SIZE,
-        true,
-        true,
-      );
-    }
-  }, [loggedIn, active, fetchPlaylists]);
-
-  const visibleRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!loggedIn || !visible) return;
-    // 挂载/切回页面/聚焦等连续触发 300ms 去抖合并为一次刷新
-    const schedule = () => {
-      if (visibleRefreshTimerRef.current) clearTimeout(visibleRefreshTimerRef.current);
-      visibleRefreshTimerRef.current = setTimeout(() => {
-        visibleRefreshTimerRef.current = null;
-        refreshVisible();
-      }, 300);
-    };
-    schedule();
-    // 打开期间定期检查：非强制，主进程按 TTL 判断（过期才请求接口，走令牌桶）
-    const interval = setInterval(() => {
-      void fetchPlaylists(false, true);
-      const playlistId = activeIdRef.current;
-      if (playlistId) {
-        void window.electronAPI.platforms.playlistSongsPage(
-          active,
-          playlistId,
-          0,
-          SONG_PAGE_SIZE,
-          false,
-          true,
-        );
-      }
-    }, VISIBLE_REFRESH_CHECK_MS);
-    const onFocus = () => schedule();
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') schedule();
-    };
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      if (visibleRefreshTimerRef.current) clearTimeout(visibleRefreshTimerRef.current);
-      clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [loggedIn, visible, refreshVisible, fetchPlaylists]);
-
-  // 歌单歌曲后台重新验证完成：仅当前打开歌单生效，整份替换 + 变化行行级高亮
-  useEffect(() => {
-    // preload 与渲染层版本不同步时可选调用降级，避免白屏
-    const off = window.electronAPI.platforms.onSongsRefreshed?.((e) => {
-      if (e.platform !== active || e.playlistId !== activeId) return;
-      if (e.status !== 'updated' || !e.data) return;
-      log.info('playlist.songs.refreshed', '歌单歌曲后台重新验证完成', {
-        platform: e.platform,
-        playlistId: e.playlistId,
-        changed: e.changedIds?.length ?? 0,
-        added: e.addedIds?.length ?? 0,
-        removed: e.removedIds?.length ?? 0,
-      });
-      setSongs(e.data);
-      setSongTotal(e.data.length);
-      const flash = new Set([...(e.changedIds ?? []), ...(e.addedIds ?? [])]);
-      if (flash.size > 0) setSongFlashIds(flash);
-    });
-    return off ?? (() => {});
-  }, [active, activeId]);
-
-  // 拉取超过阈值仍未完成：待显示区域提示网络延迟并保持转圈动效，让用户明白还在获取中
-  useEffect(() => {
-    if (!loading) {
-      setSlowLoading(false);
-      return;
-    }
-    const timer = setTimeout(() => setSlowLoading(true), SLOW_FETCH_THRESHOLD_MS);
-    return () => clearTimeout(timer);
-  }, [loading]);
-
-  // 歌单列表加载完成后自动打开详情：该平台首次访问打开第一个，曾打开过则恢复上次选择
-  useEffect(() => {
-    if (loading || playlists.length === 0) return;
-    if (playlistsPlatformRef.current !== active) return;
-    const remembered = lastOpenedRef.current[active];
-    const targetId =
-      remembered && playlists.some((p) => p.id === remembered) ? remembered : playlists[0].id;
-    if (autoOpenedRef.current[active] === targetId) return;
-    autoOpenedRef.current[active] = targetId;
-    void openPlaylist(targetId);
-  }, [loading, playlists, openPlaylist, active]);
-
-  /** 滚动到底部时加载下一页歌曲 */
-  const loadMoreSongs = async () => {
-    if (!activeId || loadingMoreRef.current) return;
-    loadingMoreRef.current = true;
-    try {
-      const res = await window.electronAPI.platforms.playlistSongsPage(
-        active,
-        activeId,
-        songs.length,
-        SONG_PAGE_SIZE,
-      );
-      setSongs((prev) => {
-        const known = new Set(prev.map((s) => s.id));
-        return [...prev, ...res.items.filter((s) => !known.has(s.id))];
-      });
-      setSongTotal(res.total);
-      log.debug('playlist.songs.load-more', '加载更多歌曲', {
-        platform: active,
-        playlistId: activeId,
-        loaded: songs.length + res.items.length,
-        total: res.total,
-      });
-    } catch (e) {
-      log.error('playlist.songs.load-more-failed', '加载更多歌曲失败', e, {
-        platform: active,
-        playlistId: activeId,
-      });
-    } finally {
-      loadingMoreRef.current = false;
-    }
-  };
 
   const menuLabels = {
     create: t('playlist.create'),
@@ -791,7 +505,7 @@ export default function PlaylistSection() {
     setManaging(true);
     try {
       await window.electronAPI.platforms.renamePlaylist(active, id, name);
-      setPlaylists((prev) => prev.map((p) => (p.id === id ? { ...p, name } : p)));
+      patchPlaylistName(id, name);
       return true;
     } catch (e) {
       log.error('playlist.rename-failed', '重命名失败', e, { platform: active, playlistId: id });
@@ -828,14 +542,10 @@ export default function PlaylistSection() {
     setManaging(true);
     try {
       await window.electronAPI.platforms.deletePlaylist(active, playlist.id);
-      setPlaylists((prev) => prev.filter((p) => p.id !== playlist.id));
-      setPlaylistTotal((total) => Math.max(0, total - 1));
+      removePlaylistLocally(playlist.id);
       // 删除的是当前打开的歌单时清空右侧歌曲区（搜索面板随 activeId 置空自动卸载）
       if (activeId === playlist.id) {
-        setSongs([]);
-        setSongTotal(0);
         setActiveId(null);
-        songsPlaylistIdRef.current = null;
       }
       setDeleteTarget(null);
     } catch (e) {
@@ -860,17 +570,7 @@ export default function PlaylistSection() {
     setRemovingIds((prev) => new Set([...prev, ...songIds]));
     try {
       await window.electronAPI.platforms.removeSongsFromPlaylist(active, activeId, songIds);
-      const removed = new Set(songIds);
-      setSongs((prev) => prev.filter((s) => !removed.has(s.id)));
-      setSongTotal((total) => Math.max(0, total - songIds.length));
-      // 歌单列表卡片数字即时扣减（主进程已标记缓存失效，后台重新验证后以平台数据为准）
-      setPlaylists((prev) =>
-        prev.map((p) =>
-          p.id === activeId && p.songCount !== undefined
-            ? { ...p, songCount: Math.max(0, p.songCount - songIds.length) }
-            : p,
-        ),
-      );
+      removeSongsLocally(songIds);
       return true;
     } catch (e) {
       log.error('playlist.remove-song-failed', '移除歌曲失败', e, {
@@ -890,123 +590,7 @@ export default function PlaylistSection() {
     }
   };
 
-  // --- 跨平台歌单同步 ---
-
-  /**
-   * 把所选歌单的歌曲同步到目标平台（拉歌 → 建任务 → 进度/选择/结果，进度收敛由 useSyncRunner 完成）。
-   * syncIds 由右键菜单构建时固化传入：点击菜单项时 state 里的 selectedIds 可能与右键时刻不一致
-   * （右键未选中行会异步变为唯一选中），读 state 会把同步范围算成空集。
-   */
-  const handleSyncTo = async (targetPlatform: string, syncIds: Set<string>) => {
-    const selected = playlists.filter((p) => syncIds.has(p.id));
-    if (selected.length === 0) {
-      notify('error', t('playlist.syncNoSelection'));
-      return;
-    }
-    if (gathering || syncRunning || pendingConfirm !== null) return;
-    const targetMeta = platforms.find((p) => p.id === targetPlatform);
-    if (!targetMeta) {
-      notify('error', t('playlist.targetNotLoggedIn', { platform: targetPlatform }));
-      return;
-    }
-    log.info('playlist.sync-to', '从歌单发起跨平台同步', {
-      sourcePlatform: active,
-      targetPlatform,
-      playlistIds: selected.map((p) => p.id),
-    });
-    setGathering(true);
-    try {
-      // 多选 = 每个歌单各自同步（各建各的目标歌单），不合并：
-      // 并行准备（拉歌曲 + 幂等保存本地快照），空歌单/拉取失败跳过，随后并发发起独立任务
-      let skippedEmpty = 0;
-      let skippedFailed = 0;
-      const prepared = (
-        await Promise.all(
-          selected.map(
-            async (
-              p,
-            ): Promise<{ name: string; queries: MatchQuery[]; localId?: string } | null> => {
-              try {
-                const res = await window.electronAPI.platforms.playlistSongs(active, p.id);
-                const seen = new Set<string>();
-                const queries: MatchQuery[] = [];
-                for (const s of res.data) {
-                  const key = songDupKey(s);
-                  if (seen.has(key)) continue;
-                  seen.add(key);
-                  queries.push({ title: s.title, artist: s.artist });
-                }
-                if (queries.length === 0) {
-                  skippedEmpty += 1;
-                  log.info('playlist.sync-skip-empty', '空歌单跳过同步', {
-                    platform: active,
-                    playlistId: p.id,
-                  });
-                  return null;
-                }
-                // 保存本地快照（幂等）：登记来源关系，建单成功后经 sourceLocalPlaylistId
-                // 登记「本地 → 目标平台」关系，平台 → 平台链路闭环；
-                // 保存失败不阻塞同步（降级为无关系记录的一次性同步）
-                let localId: string | undefined;
-                try {
-                  const saved = await window.electronAPI.localPlaylists.importPlatformPlaylist(
-                    active,
-                    p,
-                  );
-                  if (saved) localId = saved.playlist.id;
-                } catch (e) {
-                  log.warn('playlist.sync-snapshot-failed', '保存本地快照失败，按无关系记录同步', {
-                    platform: active,
-                    playlistId: p.id,
-                    error: e instanceof Error ? e.message : String(e),
-                  });
-                }
-                return { name: p.name, queries, localId };
-              } catch (e) {
-                skippedFailed += 1;
-                log.error('playlist.sync-gather-failed', '拉取歌单歌曲失败，该歌单跳过', e, {
-                  sourcePlatform: active,
-                  playlistId: p.id,
-                });
-                return null;
-              }
-            },
-          ),
-        )
-      ).filter((x): x is { name: string; queries: MatchQuery[]; localId?: string } => x !== null);
-
-      if (prepared.length === 0) {
-        notify(
-          'error',
-          skippedFailed > 0 ? t('playlist.fetchSongsFailed') : t('playlist.emptySyncSource'),
-        );
-        return;
-      }
-      if (skippedEmpty > 0 || skippedFailed > 0) {
-        notify(
-          'error',
-          t('playlist.syncSkippedCount', { empty: skippedEmpty, failed: skippedFailed }),
-        );
-      }
-      // 每个歌单独立任务（各建各的歌单）；useSyncRunner 内部并发计数，
-      // 待确认会话按先到先弹排队，其余可从同步历史「去确认」恢复
-      for (const item of prepared) {
-        void run({
-          targetPlatform,
-          queries: item.queries,
-          name: item.name,
-          // 携带来源平台 id：同步历史展示「A 平台 → B 平台」，而非笼统的「歌单导入」
-          source: `playlist-import:${active}`,
-          sourceLocalPlaylistId: item.localId,
-        });
-      }
-    } catch (e) {
-      log.error('playlist.sync-gather-failed', '拉取歌单歌曲失败', e, { sourcePlatform: active });
-      notify('error', t('playlist.fetchSongsFailed'));
-    } finally {
-      setGathering(false);
-    }
-  };
+  // --- 跨平台歌单同步（编排见 hooks/usePlaylistSync，此处仅透传 useSyncRunner 任务发起） ---
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1204,18 +788,7 @@ export default function PlaylistSection() {
                 platformName={activeMeta?.name}
                 onAdded={(song) => {
                   // 歌单歌曲与计数就地更新（主进程已标记缓存失效，后台重新验证后以平台数据为准）
-                  const isNew = !songs.some((s) => s.id === song.id);
-                  setSongs((prev) => (isNew ? [...prev, song] : prev));
-                  if (isNew) {
-                    setSongTotal((total) => total + 1);
-                    setPlaylists((prev) =>
-                      prev.map((p) =>
-                        p.id === activeId && p.songCount !== undefined
-                          ? { ...p, songCount: p.songCount + 1 }
-                          : p,
-                      ),
-                    );
-                  }
+                  addSongLocally(song);
                 }}
               />
             )}

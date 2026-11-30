@@ -2,7 +2,7 @@ import type { PlatformPlaylist, PlatformSong } from '@core/models/platform';
 import type { PlaylistCacheStore } from './playlistCacheStore';
 import { createTokenBucket } from './tokenBucket';
 import {
-  PLAYLIST_CACHE_SCHEMA_VERSION,
+  playlistCacheSchemaVersion,
   PLAYLIST_LIST_TTL_MS,
   PLAYLIST_SONGS_TTL_MS,
   REFRESH_BUCKET_CAPACITY,
@@ -273,11 +273,12 @@ export function createPlaylistCacheService(
         ttlMs: PLAYLIST_LIST_TTL_MS,
         bucketKey: `playlists:${platform}`,
         getCache: () => {
-          const cached = store.listPlaylists(platform, PLAYLIST_CACHE_SCHEMA_VERSION);
+          const cached = store.listPlaylists(platform, playlistCacheSchemaVersion(platform));
           return cached ? { data: cached.list, updatedAt: cached.updatedAt } : null;
         },
         fetch: fetchFn,
-        save: (list) => store.savePlaylists(platform, list, now(), PLAYLIST_CACHE_SCHEMA_VERSION),
+        save: (list) =>
+          store.savePlaylists(platform, list, now(), playlistCacheSchemaVersion(platform)),
         touch: () => store.touchPlaylists(platform, now()),
         diff: (cached, fresh) => diffById(cached, fresh, PLAYLIST_FIELDS, normalizePlaylistField),
         onRefreshed: options?.onRefreshed ?? (() => {}),
@@ -301,12 +302,12 @@ export function createPlaylistCacheService(
         ttlMs: PLAYLIST_SONGS_TTL_MS,
         bucketKey: `songs:${platform}`,
         getCache: () => {
-          const cached = store.listSongs(platform, playlistId, PLAYLIST_CACHE_SCHEMA_VERSION);
+          const cached = store.listSongs(platform, playlistId, playlistCacheSchemaVersion(platform));
           return cached ? { data: cached.songs, updatedAt: cached.updatedAt } : null;
         },
         fetch: fetchFn,
         save: (songs) =>
-          store.saveSongs(platform, playlistId, songs, now(), PLAYLIST_CACHE_SCHEMA_VERSION),
+          store.saveSongs(platform, playlistId, songs, now(), playlistCacheSchemaVersion(platform)),
         touch: () => store.touchSongs(platform, playlistId, now()),
         diff: (cached, fresh) => diffById(cached, fresh, SONG_FIELDS, normalizeSongField),
         onRefreshed: options?.onRefreshed ?? (() => {}),
