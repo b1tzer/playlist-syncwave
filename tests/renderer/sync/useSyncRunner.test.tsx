@@ -183,4 +183,77 @@ describe('useSyncRunner — 同步流程收敛到 appStore（单一写入源）'
     });
     expect(tasks()[0].status).toBe('done');
   });
+
+  it('并发多任务：先完成的任务不复位 running（多选同步计数语义）', async () => {
+    const api = installMockElectronAPI();
+    let first = true;
+    let resolveSecond: ((v: { taskId: string; report: SyncReport }) => void) | null = null;
+    vi.mocked(api.platforms.syncPlaylist).mockImplementation(async (_platform, req) => {
+      if (first) {
+        first = false;
+        return { taskId: req.taskId, report: doneReport };
+      }
+      // 第二个任务挂起（模拟长任务/待确认）
+      return new Promise((resolve) => {
+        resolveSecond = resolve;
+      });
+    });
+    const { result } = renderHook(() => useSyncRunner(), { wrapper });
+    const p1 = result.current.run({
+      targetPlatform: 'netease',
+      queries,
+      name: '歌单A',
+      source: 'text-import',
+    });
+    const p2 = result.current.run({
+      targetPlatform: 'netease',
+      queries,
+      name: '歌单B',
+      source: 'text-import',
+    });
+    await act(async () => {
+      await p1;
+    });
+    // 第一个已完成，第二个仍在途：running 不能复位（互斥/进度区语义）
+    expect(result.current.running).toBe(true);
+    expect(tasks().filter((t) => t.status === 'done')).toHaveLength(1);
+    expect(tasks().filter((t) => t.status === 'running')).toHaveLength(1);
+    await act(async () => {
+      resolveSecond?.({ taskId: 'y', report: doneReport });
+      await p2;
+    });
+    expect(result.current.running).toBe(false);
+    expect(tasks().every((t) => t.status === 'done')).toBe(true);
+  });
+
+  it('并发待确认会话排队：已有会话不覆盖，先到先弹', async () => {
+    const api = installMockElectronAPI();
+    vi.mocked(api.platforms.syncPlaylist).mockImplementation(async (_platform, req) => ({
+      taskId: req.taskId,
+      report: choiceReport,
+    }));
+    const { result } = renderHook(() => useSyncRunner(), { wrapper });
+    await act(async () => {
+      await result.current.run({
+        targetPlatform: 'netease',
+        queries,
+        name: '歌单A',
+        source: 'text-import',
+      });
+    });
+    const firstSession = useAppStore.getState().pendingConfirm;
+    expect(firstSession).not.toBeNull();
+    await act(async () => {
+      await result.current.run({
+        targetPlatform: 'netease',
+        queries,
+        name: '歌单B',
+        source: 'text-import',
+      });
+    });
+    // 第二个任务的会话不覆盖第一个：先到先弹，其余可从同步历史「去确认」
+    const current = useAppStore.getState().pendingConfirm;
+    expect(current?.syncTaskId).toBe(firstSession?.syncTaskId);
+    expect(tasks().filter((t) => t.status === 'running')).toHaveLength(2);
+  });
 });

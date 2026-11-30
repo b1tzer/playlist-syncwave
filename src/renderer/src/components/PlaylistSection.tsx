@@ -916,56 +916,90 @@ export default function PlaylistSection() {
     });
     setGathering(true);
     try {
-      // 拉取所选歌单歌曲并去重
-      const seen = new Set<string>();
-      const queries: MatchQuery[] = [];
-      for (const p of selected) {
-        const res = await window.electronAPI.platforms.playlistSongs(active, p.id);
-        for (const s of res.data) {
-          const key = songDupKey(s);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          queries.push({ title: s.title, artist: s.artist });
-        }
-      }
-      if (queries.length === 0) {
-        notify('error', t('playlist.emptySyncSource'));
+      // 多选 = 每个歌单各自同步（各建各的目标歌单），不合并：
+      // 并行准备（拉歌曲 + 幂等保存本地快照），空歌单/拉取失败跳过，随后并发发起独立任务
+      let skippedEmpty = 0;
+      let skippedFailed = 0;
+      const prepared = (
+        await Promise.all(
+          selected.map(
+            async (
+              p,
+            ): Promise<{ name: string; queries: MatchQuery[]; localId?: string } | null> => {
+              try {
+                const res = await window.electronAPI.platforms.playlistSongs(active, p.id);
+                const seen = new Set<string>();
+                const queries: MatchQuery[] = [];
+                for (const s of res.data) {
+                  const key = songDupKey(s);
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  queries.push({ title: s.title, artist: s.artist });
+                }
+                if (queries.length === 0) {
+                  skippedEmpty += 1;
+                  log.info('playlist.sync-skip-empty', '空歌单跳过同步', {
+                    platform: active,
+                    playlistId: p.id,
+                  });
+                  return null;
+                }
+                // 保存本地快照（幂等）：登记来源关系，建单成功后经 sourceLocalPlaylistId
+                // 登记「本地 → 目标平台」关系，平台 → 平台链路闭环；
+                // 保存失败不阻塞同步（降级为无关系记录的一次性同步）
+                let localId: string | undefined;
+                try {
+                  const saved = await window.electronAPI.localPlaylists.importPlatformPlaylist(
+                    active,
+                    p,
+                  );
+                  if (saved) localId = saved.playlist.id;
+                } catch (e) {
+                  log.warn('playlist.sync-snapshot-failed', '保存本地快照失败，按无关系记录同步', {
+                    platform: active,
+                    playlistId: p.id,
+                    error: e instanceof Error ? e.message : String(e),
+                  });
+                }
+                return { name: p.name, queries, localId };
+              } catch (e) {
+                skippedFailed += 1;
+                log.error('playlist.sync-gather-failed', '拉取歌单歌曲失败，该歌单跳过', e, {
+                  sourcePlatform: active,
+                  playlistId: p.id,
+                });
+                return null;
+              }
+            },
+          ),
+        )
+      ).filter((x): x is { name: string; queries: MatchQuery[]; localId?: string } => x !== null);
+
+      if (prepared.length === 0) {
+        notify(
+          'error',
+          skippedFailed > 0 ? t('playlist.fetchSongsFailed') : t('playlist.emptySyncSource'),
+        );
         return;
       }
-
-      // 单选：先幂等保存本地快照（平台歌单 → 本地），登记来源关系；
-      // 同步建单成功后经 sourceLocalPlaylistId 登记「本地 → 目标平台」反向关系，
-      // 平台 → 平台链路闭环：再次同步按已登记关系提示增量更新，不重复建单。
-      // 保存失败不阻塞同步（降级为无关系记录的一次性同步）。
-      let sourceLocalPlaylistId: string | undefined;
-      if (selected.length === 1) {
-        try {
-          const saved = await window.electronAPI.localPlaylists.importPlatformPlaylist(
-            active,
-            selected[0],
-          );
-          if (saved) sourceLocalPlaylistId = saved.playlist.id;
-        } catch (e) {
-          log.warn('playlist.sync-snapshot-failed', '保存本地快照失败，按无关系记录同步', {
-            platform: active,
-            playlistId: selected[0].id,
-            error: e instanceof Error ? e.message : String(e),
-          });
-        }
+      if (skippedEmpty > 0 || skippedFailed > 0) {
+        notify(
+          'error',
+          t('playlist.syncSkippedCount', { empty: skippedEmpty, failed: skippedFailed }),
+        );
       }
-
-      const name =
-        selected.length === 1
-          ? selected[0].name
-          : t('playlist.syncNameMultiple', { name: selected[0].name, count: selected.length });
-      await run({
-        targetPlatform,
-        queries,
-        name,
-        // 携带来源平台 id：同步历史展示「A 平台 → B 平台」，而非笼统的「歌单导入」
-        source: `playlist-import:${active}`,
-        sourceLocalPlaylistId,
-      });
+      // 每个歌单独立任务（各建各的歌单）；useSyncRunner 内部并发计数，
+      // 待确认会话按先到先弹排队，其余可从同步历史「去确认」恢复
+      for (const item of prepared) {
+        void run({
+          targetPlatform,
+          queries: item.queries,
+          name: item.name,
+          // 携带来源平台 id：同步历史展示「A 平台 → B 平台」，而非笼统的「歌单导入」
+          source: `playlist-import:${active}`,
+          sourceLocalPlaylistId: item.localId,
+        });
+      }
     } catch (e) {
       log.error('playlist.sync-gather-failed', '拉取歌单歌曲失败', e, { sourcePlatform: active });
       notify('error', t('playlist.fetchSongsFailed'));

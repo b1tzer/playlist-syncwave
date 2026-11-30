@@ -377,6 +377,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_local_playlist_sources_unique_source
       ).map(toSource);
     },
 
+    /** 目标歌单在平台侧已不存在时清理失效关系（下次同步降级同名检测/直接建单） */
+    removeSyncTarget(playlistId: string, platform: string, sourcePlaylistId: string): void {
+      db.prepare(
+        `DELETE FROM local_playlist_sources
+         WHERE playlist_id = ? AND platform = ? AND source_playlist_id = ? AND role = 'target'`,
+      ).run(playlistId, platform, sourcePlaylistId);
+    },
+
     /** 按来源平台歌曲 id 增量写入：已存在的原地更新，新歌追加，不删除上游已移除的歌 */
     upsertSongs(
       id: string,

@@ -1029,7 +1029,14 @@ ipcMain.handle(
             },
             onProgress: notify,
             onCheckpoint: checkpoint.onCheckpoint,
-            onChoiceNeeded: (plan, finalName, target, batchSize, playlistId) => {
+            onChoiceNeeded: (
+              plan,
+              finalName,
+              target,
+              batchSize,
+              playlistId,
+              skipExistingSongIds,
+            ) => {
               pendingSyncs.set(taskId, {
                 kind: 'choices',
                 platform,
@@ -1039,6 +1046,7 @@ ipcMain.handle(
                 playlistId,
                 batchSize,
                 sourceLocalPlaylistId: payload.sourceLocalPlaylistId,
+                skipExistingSongIds,
               });
             },
             onPlaylistConflict: (session) => {
@@ -1492,7 +1500,8 @@ ipcMain.handle(
         };
         const control = beginRunningSync(taskId);
         try {
-          // 先建单流程：确认阶段不再建单，直接向已创建的歌单写入
+          // 先建单流程：确认阶段不再建单，直接向已创建的歌单写入；
+          // 增量 diff 结果随会话透传（复用歌单路径），确认写入时继续跳过已有歌曲
           const report = await executeSync(
             pending.plan,
             selections,
@@ -1504,6 +1513,10 @@ ipcMain.handle(
               signal: control.signal,
               skipCheck: control.skipCheck,
               existingPlaylistId: pending.playlistId,
+              skipExistingSongIds:
+                pending.skipExistingSongIds && pending.skipExistingSongIds.length > 0
+                  ? new Set(pending.skipExistingSongIds)
+                  : undefined,
               onProgress: notify,
               onStep: (item) => {
                 if (!event.sender.isDestroyed()) {
@@ -1592,7 +1605,7 @@ ipcMain.handle(
           const report = await continueAfterPlaylistConflict(
             pending,
             decision,
-            (plan, finalName, target, batchSize, playlistId) => {
+            (plan, finalName, target, batchSize, playlistId, skipExistingSongIds) => {
               pendingSyncs.set(taskId, {
                 kind: 'choices',
                 platform,
@@ -1602,6 +1615,7 @@ ipcMain.handle(
                 playlistId,
                 batchSize,
                 sourceLocalPlaylistId: pending.sourceLocalPlaylistId,
+                skipExistingSongIds,
               });
             },
             {

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { MatchQuery } from '@core/models/match';
 import type {
   SyncItemResult,
@@ -43,6 +43,8 @@ export function useSyncRunner() {
   const [progress, setProgress] = useState<SyncRunnerProgress | null>(null);
   const [report, setReport] = useState<SyncReport | null>(null);
   const [error, setError] = useState('');
+  /** 在途任务计数：多选并发发起多个任务时，running 在所有任务结束后才复位（进度/互斥语义正确） */
+  const activeCountRef = useRef(0);
 
   const reset = useCallback(() => {
     setReport(null);
@@ -59,6 +61,7 @@ export function useSyncRunner() {
       reuseMatches,
     }: RunSyncArgs) => {
       const store = useAppStore.getState();
+      activeCountRef.current += 1;
       setRunning(true);
       setError('');
       setReport(null);
@@ -138,15 +141,24 @@ export function useSyncRunner() {
             playlistId: rep.playlistId || undefined,
           };
           useAppStore.getState().upsertTask(runningTask);
-          // 会话进入 appStore：同名歌单冲突弹窗优先，逐首候选选择弹窗随后
-          useAppStore.getState().setPendingConfirm({
-            syncTaskId,
-            task: runningTask,
-            target: targetPlatform,
-            kind: rep.playlistConflict ? 'playlist-conflict' : 'songs',
-            choices: rep.choices,
-            ...(rep.playlistConflict ? { playlistConflict: rep.playlistConflict } : {}),
-          });
+          // 会话进入 appStore：同名歌单冲突弹窗优先，逐首候选选择弹窗随后。
+          // 并发多任务（多选同步）时确认弹窗排队：已有会话不覆盖，先到先弹，
+          // 其余任务保持 running，可从同步历史「去确认」恢复
+          if (useAppStore.getState().pendingConfirm === null) {
+            useAppStore.getState().setPendingConfirm({
+              syncTaskId,
+              task: runningTask,
+              target: targetPlatform,
+              kind: rep.playlistConflict ? 'playlist-conflict' : 'songs',
+              choices: rep.choices,
+              ...(rep.playlistConflict ? { playlistConflict: rep.playlistConflict } : {}),
+            });
+          } else {
+            log.info('runner.confirm-queued', '已有待确认会话，任务挂起等待「去确认」', {
+              targetPlatform,
+              taskId,
+            });
+          }
           return;
         }
 
@@ -217,8 +229,13 @@ export function useSyncRunner() {
       } finally {
         offProgress();
         offStep();
-        setRunning(false);
-        setProgress(null);
+        // 并发多任务：所有任务结束后才复位 running/进度（互斥与进度区语义正确）
+        activeCountRef.current -= 1;
+        if (activeCountRef.current <= 0) {
+          activeCountRef.current = 0;
+          setRunning(false);
+          setProgress(null);
+        }
       }
     },
     [t, formatDateTime, formatDate],

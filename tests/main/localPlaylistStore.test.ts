@@ -271,4 +271,27 @@ describe('localPlaylistStore — 本地歌单存储', () => {
     expect(store.listSources('x')).toHaveLength(0);
     expect(store.listSources('y')).toHaveLength(1);
   });
+
+  it('removeSyncTarget：目标歌单在平台侧被删除后清理失效关系（不动来源行）', () => {
+    store.create('z', '混合歌单', '2024-01-01T00:00:00.000Z');
+    // 来源行：平台歌单导入（带富信息）
+    store.addOrUpdateSource(
+      'z',
+      { platform: 'netease', playlistId: 'N1', webUrl: 'https://music.163.com/#/playlist?id=N1' },
+      '2024-01-01T00:00:00.000Z',
+    );
+    // 目标行：同步到 QQ 建单
+    store.linkSyncTarget('z', 'qqmusic', 'Q1', '2024-01-02T00:00:00.000Z');
+    expect(store.listSyncTargets('z')).toHaveLength(1);
+
+    store.removeSyncTarget('z', 'qqmusic', 'Q1');
+    expect(store.listSyncTargets('z')).toHaveLength(0);
+    // 来源行不受影响：本地歌单仍是平台导入副本
+    expect(store.listSources('z')).toHaveLength(1);
+    expect(store.listSources('z')[0]).toMatchObject({
+      platform: 'netease',
+      playlistId: 'N1',
+      role: 'source',
+    });
+  });
 });

@@ -54,6 +54,8 @@ export interface PendingChoiceSession extends PendingSyncBase {
   plan: SyncPlan;
   /** 先建单流程：目标歌单已创建，确认后直接写入该歌单 */
   playlistId: string;
+  /** 增量更新的已有歌曲 id（复用歌单路径 diff 结果）：确认写入时继续跳过，只写新增 */
+  skipExistingSongIds?: string[];
 }
 
 /** 同名歌单冲突待决策：建单前挂起，用户选「增量更新 / 新建」后继续 */
@@ -255,6 +257,8 @@ export interface RunSyncPipelineArgs {
     target: SyncTarget,
     batchSize: number | undefined,
     playlistId: string,
+    /** 增量更新的已有歌曲 id（复用歌单路径）：确认写入时继续 diff，避免逐首确认路径全量重复写入 */
+    skipExistingSongIds?: string[],
   ) => void;
   /** 建单前检测到目标平台同名歌单：挂起会话等待用户决策（增量更新 / 新建） */
   onPlaylistConflict: (session: Omit<PendingConflictSession, 'kind' | 'platform'>) => void;
@@ -488,6 +492,22 @@ async function findLinkedSyncTarget(
       try {
         const rows = await target.listPlaylists();
         const hit = rows.find((r) => r.id === linked.playlistId);
+        if (!hit && rows.length > 0) {
+          // 列表可拉到但不含已登记的目标歌单 id：目标歌单已在平台侧被删除。
+          // 清理失效关系，降级同名检测（避免弹「增量更新到已删除歌单」后写入失败）
+          log.info('pipeline.linked-target-gone', '已登记的目标歌单已不存在，清理失效关系', {
+            platform,
+            playlistId: linked.playlistId,
+          });
+          getDatabase().localPlaylists.removeSyncTarget(
+            sourceLocalPlaylistId,
+            platform,
+            linked.playlistId,
+          );
+          return undefined;
+        }
+        // rows 为空可能是列表拉取失败/空账号（listPlaylists 失败已降级空数组）：
+        // 无法确认删除，保守保持弹窗，名字用 id 兜底
         existingName = hit?.name ?? linked.playlistId;
         suggestedName = suggestNewPlaylistName(
           finalName,
@@ -652,7 +672,15 @@ export async function continueAfterPlaylistConflict(
       playlistName: finalName,
       choices: plan.choices.length,
     });
-    onChoiceNeeded(plan, finalName, target, batchSize, playlistId);
+    // diff 结果随会话透传：逐首确认后写入时继续跳过已有歌曲（否则全量重复写入）
+    onChoiceNeeded(
+      plan,
+      finalName,
+      target,
+      batchSize,
+      playlistId,
+      options.skipExistingSongIds ? [...options.skipExistingSongIds] : undefined,
+    );
     return choiceNeededReport(finalName, plan, playlistId);
   }
   return executeSync(plan, [], finalName, target, {
@@ -833,7 +861,7 @@ export async function resumePendingSyncTask(task: SyncTaskRecord): Promise<void>
       },
       onProgress: notifyProgress,
       onCheckpoint: checkpoint.onCheckpoint,
-      onChoiceNeeded: (plan, finalName, target, batchSize, playlistId) => {
+      onChoiceNeeded: (plan, finalName, target, batchSize, playlistId, skipExistingSongIds) => {
         pendingSyncs.set(task.id, {
           kind: 'choices',
           platform: task.targetPlatform,
@@ -843,6 +871,7 @@ export async function resumePendingSyncTask(task: SyncTaskRecord): Promise<void>
           playlistId,
           batchSize,
           sourceLocalPlaylistId: task.sourceLocalPlaylistId,
+          skipExistingSongIds,
         });
       },
       onPlaylistConflict: (session) => {
