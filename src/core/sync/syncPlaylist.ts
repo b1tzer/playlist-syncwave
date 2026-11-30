@@ -3,10 +3,11 @@ import { classifyCandidates } from '@core/matcher/exactMatch';
 import { SYNC_TUNING_DEFAULTS } from '@core/sync/tuning';
 import { createLogger, errorMessage } from '@core/logging';
 import type { MatchQuery } from '@core/models/match';
-import type { PlatformSong } from '@core/models/platform';
+import type { PlatformPlaylist, PlatformSong } from '@core/models/platform';
 import {
   SearchError,
   SyncAbortedError,
+  type PlaylistConflict,
   type SyncChoice,
   type SyncFailedItem,
   type SyncItemResult,
@@ -666,6 +667,33 @@ export async function resumeSync(
   return { status: 'done', ...baseReport, added, failed };
 }
 
+/**
+ * 按名称查找目标平台已有歌单（首尾空白不敏感）。
+ * 纯函数：同名检测独立于网络，便于单测。
+ */
+export function findSameNamePlaylist(
+  rows: PlatformPlaylist[],
+  name: string,
+): PlatformPlaylist | undefined {
+  const needle = name.trim();
+  return rows.find((r) => (r.name ?? '').trim() === needle);
+}
+
+/**
+ * 生成避开已有名称的新歌单名：原名(2)、原名(3)…递增；99 次仍冲突退回时间戳后缀。
+ * 纯函数：与列表数据解耦，便于单测。
+ */
+export function suggestNewPlaylistName(base: string, existingNames: string[]): string {
+  const trimmed = base.trim() || '未命名歌单';
+  const taken = new Set(existingNames.map((n) => n.trim()));
+  if (!taken.has(trimmed)) return trimmed;
+  for (let i = 2; i <= 99; i++) {
+    const candidate = `${trimmed}(${i})`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${trimmed}(${Date.now()})`;
+}
+
 /** 存在同歌不同作者时的 choice-needed 报告（歌单已按新流程先行创建） */
 export function choiceNeededReport(
   playlistName: string,
@@ -683,6 +711,26 @@ export function choiceNeededReport(
     choices: plan.choices,
     items: plan.items,
     firstGenre: plan.firstGenre,
+  };
+}
+
+/** 目标平台存在同名歌单：冲突报告（status 复用 choice-needed，playlistConflict 字段分流渲染层弹窗） */
+export function playlistConflictReport(
+  playlistName: string,
+  total: number,
+  conflict: PlaylistConflict,
+): SyncReport {
+  return {
+    status: 'choice-needed',
+    playlistName,
+    playlistId: '',
+    total,
+    matched: 0,
+    added: 0,
+    failed: [],
+    choices: [],
+    items: [],
+    playlistConflict: conflict,
   };
 }
 

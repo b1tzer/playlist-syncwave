@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import type { PlaylistConflict, PlaylistConflictDecision, SyncTaskRecord } from '@core/models/sync';
 import { createRendererLogger } from '../logging/rendererLogger';
 import { useI18n } from '../i18n';
 import { failedDetailLines, formatDuration } from '../sync/helpers';
@@ -191,6 +192,7 @@ export default function ConfirmSyncDialog() {
   const setConfirming = useAppStore((s) => s.setConfirming);
   const upsertTask = useAppStore((s) => s.upsertTask);
   const resetConfirmSession = useAppStore((s) => s.resetConfirmSession);
+  const setPendingConfirm = useAppStore((s) => s.setPendingConfirm);
   const [current, setCurrent] = useState(0);
   /** 「放弃选择」二次确认：首次点击进入待确认态 */
   const [abandonConfirm, setAbandonConfirm] = useState(false);
@@ -350,6 +352,105 @@ export default function ConfirmSyncDialog() {
     resetConfirmSession();
   };
 
+  /** 同名歌单冲突决策：增量更新（reuse）或新建（new），结果处理与逐首确认同构 */
+  const handleResolveConflict = async (decision: PlaylistConflictDecision) => {
+    if (confirming) return;
+    const { syncTaskId, target } = activeSession;
+    log.info('sync.resolve-conflict', '用户确认同名歌单处理方式', {
+      targetPlatform: target,
+      decision,
+    });
+    setConfirming(true);
+    try {
+      const rep = await window.electronAPI.platforms.confirmPlaylistConflict(
+        target,
+        syncTaskId,
+        decision,
+      );
+      if (rep.status === 'choice-needed' && !rep.playlistConflict) {
+        // 决策后匹配仍产生逐首候选：切换到候选选择弹窗（主进程已挂起新会话）
+        const { task } = activeSession;
+        const nextTask: SyncTaskRecord = {
+          ...task,
+          name: rep.playlistName,
+          playlistId: rep.playlistId || undefined,
+          progress: 1,
+        };
+        upsertTask(nextTask);
+        setPendingConfirm({
+          syncTaskId,
+          task: nextTask,
+          target,
+          kind: 'songs',
+          choices: rep.choices,
+        });
+        return;
+      }
+
+      if (rep.status === 'stopped') {
+        const { task } = activeSession;
+        upsertTask({
+          ...task,
+          status: 'stopped',
+          added: rep.added,
+          failed: rep.failed.length,
+          progress: 1,
+          failedDetail: failedDetailLines(t, rep.failed),
+          detail: rep.items,
+          playlistId: rep.playlistId || undefined,
+        });
+        resetConfirmSession();
+        return;
+      }
+
+      const ok = rep.playlistId !== '';
+      const { task } = activeSession;
+      const counts = deriveTaskCounts(rep.items, {
+        added: rep.added,
+        failed: rep.failed.length,
+      });
+      upsertTask({
+        ...task,
+        name: rep.playlistName,
+        status: ok ? 'done' : 'failed',
+        total: rep.total,
+        added: counts.added,
+        failed: counts.failed,
+        progress: 1,
+        failedDetail: failedDetailLines(t, rep.failed),
+        detail: rep.items,
+        playlistId: rep.playlistId || undefined,
+      });
+      resetConfirmSession();
+    } catch (e) {
+      log.error('sync.resolve-conflict-failed', '确认同名歌单处理方式失败', e, {
+        targetPlatform: target,
+      });
+      const { task } = activeSession;
+      upsertTask({
+        ...task,
+        status: 'failed',
+        progress: 1,
+        failedDetail: [...task.failedDetail, userFacingErrorMessage(e, t('sync.failedGeneric'))],
+      });
+      resetConfirmSession();
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  // 同名歌单冲突会话：决策弹窗（增量更新 / 新建），独立于逐首候选选择流程
+  if (activeSession.kind === 'playlist-conflict' && activeSession.playlistConflict) {
+    return (
+      <PlaylistConflictDialog
+        conflict={activeSession.playlistConflict}
+        confirming={confirming}
+        onResolve={handleResolveConflict}
+        onCancel={handleCancelPending}
+      />
+    );
+  }
+
   return (
     <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="dialog-panel-enter flex h-[32rem] max-h-[85vh] w-[36rem] flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container">
@@ -466,6 +567,81 @@ export default function ConfirmSyncDialog() {
             </button>
           </div>
         </>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 同名歌单冲突决策弹窗：目标平台已存在同名歌单（如上次同步创建），
+ * 提供「增量更新到该歌单」与「新建（自动换名）」两个选项，取消则放弃同步。
+ */
+function PlaylistConflictDialog({
+  conflict,
+  confirming,
+  onResolve,
+  onCancel,
+}: {
+  conflict: PlaylistConflict;
+  confirming: boolean;
+  onResolve: (decision: PlaylistConflictDecision) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="dialog-panel-enter flex w-[30rem] max-w-full flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container">
+        <div className="flex items-center justify-between border-b border-outline-variant px-5 py-3">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-tertiary">playlist_add</span>
+            <p className="font-body-md text-body-md font-medium">{t('playlistConflict.title')}</p>
+          </div>
+          <button
+            onClick={onCancel}
+            disabled={confirming}
+            title={t('playlistConflict.cancel')}
+            className="flex items-center gap-1 rounded-md border border-outline-variant px-2 py-1 font-label-sm text-label-sm text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface disabled:opacity-40"
+          >
+            <span className="material-symbols-outlined text-sm">close</span>
+            {t('playlistConflict.cancel')}
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-3 p-5">
+          <p className="font-body-sm text-body-sm text-on-surface">
+            {t('playlistConflict.message', { name: conflict.existingPlaylistName })}
+          </p>
+          <button
+            onClick={() => onResolve('reuse')}
+            disabled={confirming}
+            className="flex w-full items-center gap-3 rounded-lg border border-primary bg-primary/10 p-3 text-left transition-colors hover:bg-primary/15 disabled:opacity-40"
+          >
+            <span className="material-symbols-outlined text-primary">library_add</span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-body-md text-body-md font-medium text-on-surface">
+                {t('playlistConflict.reuse')}
+              </span>
+              <span className="block font-label-sm text-label-sm text-on-surface-variant">
+                {t('playlistConflict.reuseHint')}
+              </span>
+            </span>
+          </button>
+          <button
+            onClick={() => onResolve('new')}
+            disabled={confirming}
+            className="flex w-full items-center gap-3 rounded-lg border border-outline-variant p-3 text-left transition-colors hover:border-primary hover:bg-surface-container-low disabled:opacity-40"
+          >
+            <span className="material-symbols-outlined text-on-surface-variant">add_box</span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-body-md text-body-md font-medium text-on-surface">
+                {t('playlistConflict.new', { name: conflict.suggestedName })}
+              </span>
+              <span className="block font-label-sm text-label-sm text-on-surface-variant">
+                {t('playlistConflict.newHint')}
+              </span>
+            </span>
+          </button>
+        </div>
       </div>
     </div>
   );

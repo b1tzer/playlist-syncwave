@@ -17,6 +17,8 @@ import type {
 } from '@core/models/encyclopedia';
 import type { SongDetailData, SongDetailRequest } from '@core/models/songDetail';
 import type {
+  PlaylistConflict,
+  PlaylistConflictDecision,
   SyncChoice,
   SyncItemResult,
   SyncMatchedResource,
@@ -57,7 +59,11 @@ export interface PendingConfirmInfo {
   taskId: string;
   platform: string;
   playlistName: string;
+  /** 会话类型：songs 逐首候选选择；playlist-conflict 同名歌单处理方式 */
+  kind?: 'songs' | 'playlist-conflict';
   choices: SyncChoice[];
+  /** kind 为 playlist-conflict 时的冲突信息 */
+  conflict?: PlaylistConflict;
 }
 
 /** 歌单数据拉取结果：缓存兜底优先（stale 表示已返回缓存、后台正在重新验证） */
@@ -283,6 +289,13 @@ const api = {
       taskId: string,
       selections: SyncSelection[],
     ): Promise<SyncReport> => invoke('platform:confirm-sync', platform, taskId, selections),
+    /** 同名歌单冲突决策：reuse 增量更新到已有歌单 / new 按建议名新建 */
+    confirmPlaylistConflict: (
+      platform: string,
+      taskId: string,
+      decision: PlaylistConflictDecision,
+    ): Promise<SyncReport> =>
+      invoke('platform:confirm-playlist-conflict', platform, taskId, decision),
     cancelSync: (taskId: string): Promise<void> => invoke('platform:cancel-sync', taskId),
     /** 查询主进程当前待确认的同步会话（刷新后恢复确认窗口用） */
     listPendingConfirms: (): Promise<PendingConfirmInfo[]> => invoke('platform:pending-confirm'),

@@ -1,10 +1,20 @@
 import { BrowserWindow } from 'electron';
-import { choiceNeededReport, executeSync, planSync, resumeSync } from '@core/sync/syncPlaylist';
+import {
+  choiceNeededReport,
+  executeSync,
+  findSameNamePlaylist,
+  planSync,
+  playlistConflictReport,
+  resumeSync,
+  suggestNewPlaylistName,
+} from '@core/sync/syncPlaylist';
 import { normalize } from '@core/matcher/matchSong';
 import { errorMessage } from '@core/logging';
 import {
   SearchError,
   SyncAbortedError,
+  type PlaylistConflict,
+  type PlaylistConflictDecision,
   type SyncCheckpoint,
   type SyncFailedItem,
   type SyncItemResult,
@@ -28,21 +38,36 @@ import { logCenter } from './logging/logCenter';
 
 const log = logCenter.logger('sync-pipeline');
 
-/** 待确认的同步会话：choice-needed 后缓存 plan，等待用户选择（同步发起与恢复执行共用） */
-export const pendingSyncs = new Map<
-  string,
-  {
-    platform: string;
-    plan: SyncPlan;
-    target: SyncTarget;
-    playlistName: string;
-    /** 先建单流程：目标歌单已创建，确认后直接写入该歌单 */
-    playlistId: string;
-    batchSize?: number;
-    /** 来源本地歌单 id：确认写入成功后登记反向关联 */
-    sourceLocalPlaylistId?: string;
-  }
->();
+/** 待确认的同步会话公共字段（同步发起与恢复执行共用） */
+interface PendingSyncBase {
+  platform: string;
+  target: SyncTarget;
+  playlistName: string;
+  batchSize?: number;
+  /** 来源本地歌单 id：确认写入成功后登记反向关联 */
+  sourceLocalPlaylistId?: string;
+}
+
+/** 逐首候选待选择：planSync 已落定，确认后直接向已建歌单写入 */
+export interface PendingChoiceSession extends PendingSyncBase {
+  kind: 'choices';
+  plan: SyncPlan;
+  /** 先建单流程：目标歌单已创建，确认后直接写入该歌单 */
+  playlistId: string;
+}
+
+/** 同名歌单冲突待决策：建单前挂起，用户选「增量更新 / 新建」后继续 */
+export interface PendingConflictSession extends PendingSyncBase {
+  kind: 'playlist-conflict';
+  queries: MatchQuery[];
+  engineOptions: SyncOptions;
+  conflict: PlaylistConflict;
+}
+
+export type PendingSyncSession = PendingChoiceSession | PendingConflictSession;
+
+/** 待确认的同步会话：choice-needed 后缓存上下文，等待用户决策（同步发起与恢复执行共用） */
+export const pendingSyncs = new Map<string, PendingSyncSession>();
 
 /** 执行中的同步任务：支持停止（abort）与跳过当前歌曲（skip 标志，一次性消耗） */
 export interface RunningSync {
@@ -228,6 +253,8 @@ export interface RunSyncPipelineArgs {
     batchSize: number | undefined,
     playlistId: string,
   ) => void;
+  /** 建单前检测到目标平台同名歌单：挂起会话等待用户决策（增量更新 / 新建） */
+  onPlaylistConflict: (session: Omit<PendingConflictSession, 'kind' | 'platform'>) => void;
 }
 
 /**
@@ -253,6 +280,7 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
     onProgress,
     onCheckpoint,
     onChoiceNeeded,
+    onPlaylistConflict,
   } = args;
 
   const services = getPlatform(platform);
@@ -267,6 +295,20 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
       withTimeout(adapter.createPlaylist(credential, name), MUTATION_TIMEOUT_MS),
     addSongs: (playlistId, songIds) =>
       withTimeout(adapter.addSongsToPlaylist(credential, playlistId, songIds), MUTATION_TIMEOUT_MS),
+    // 同名检测：目标平台歌单列表（登录态校验失败时降级为空列表，检测失败不阻塞建单兜底）
+    listPlaylists: async () => {
+      try {
+        const account = await adapter.getLoginStatus(credential);
+        if (!account) return [];
+        return await adapter.getUserPlaylists(credential, account.userId ?? '');
+      } catch (e) {
+        log.warn('pipeline.list-playlists-failed', '拉取目标平台歌单列表失败，跳过同名检测', {
+          platform,
+          message: errorMessage(e),
+        });
+        return [];
+      }
+    },
     lookupMapping: (query) => {
       // 重新/恢复执行：上次任务已匹配到的目标资源直接命中复用，无需重新搜索
       if (reuseMatches && reuseMatches.length > 0) {
@@ -371,6 +413,7 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
       engineOptions,
       onChoiceNeeded,
       batchSize,
+      onPlaylistConflict,
     );
     // 目标平台新建了歌单：标记列表缓存过期，下次访问先兜底再重新验证
     if (report.playlistId !== '') {
@@ -402,7 +445,7 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
 }
 
 /**
- * 先建单再匹配流程：建单 → planSync → choice-needed 挂起（歌单已建）或 executeSync 复用歌单写入。
+ * 先建单再匹配流程：同名检测 → 建单 → planSync → choice-needed 挂起（歌单已建）或 executeSync 复用歌单写入。
  * 建单失败直接抛出（失败语义与「歌单不存在」严格一致）。
  */
 async function createThenSync(
@@ -412,7 +455,39 @@ async function createThenSync(
   options: SyncOptions,
   onChoiceNeeded: RunSyncPipelineArgs['onChoiceNeeded'],
   batchSize?: number,
+  onPlaylistConflict?: RunSyncPipelineArgs['onPlaylistConflict'],
 ): Promise<SyncReport> {
+  // 同名检测：目标平台已存在同名歌单（如上次同步建的单）→ 挂起会话让用户选增量更新 / 新建。
+  // 检测失败（未提供能力/网络异常）静默跳过，由平台建单兜底（如咪咕 100001 复用已有歌单）。
+  if (target.listPlaylists && onPlaylistConflict) {
+    const rows = await target.listPlaylists();
+    const hit = findSameNamePlaylist(rows, finalName);
+    if (hit && hit.id) {
+      const conflict: PlaylistConflict = {
+        existingPlaylistId: hit.id,
+        existingPlaylistName: hit.name ?? finalName,
+        suggestedName: suggestNewPlaylistName(
+          finalName,
+          rows.map((r) => r.name),
+        ),
+      };
+      log.info('pipeline.playlist-conflict', '目标平台已存在同名歌单，等待用户决策', {
+        playlistName: finalName,
+        existingPlaylistId: conflict.existingPlaylistId,
+        suggestedName: conflict.suggestedName,
+      });
+      onPlaylistConflict({
+        target,
+        playlistName: finalName,
+        queries,
+        engineOptions: options,
+        batchSize,
+        conflict,
+      });
+      return playlistConflictReport(finalName, queries.length, conflict);
+    }
+  }
+
   const playlistId = await target.createPlaylist(finalName);
   log.info('pipeline.playlist-created', '目标歌单已创建', {
     playlistName: finalName,
@@ -433,6 +508,56 @@ async function createThenSync(
     return choiceNeededReport(finalName, plan, playlistId);
   }
   return executeSync(plan, [], finalName, target, { ...options, existingPlaylistId: playlistId });
+}
+
+/**
+ * 同名歌单冲突决策后的继续执行：
+ * - reuse：复用已有歌单（增量更新），跳过建单直接匹配写入
+ * - new：以建议新名建单后匹配写入
+ * 匹配产生候选时再次挂起逐首选择会话（playlistId 一并传入）。
+ * runtimeOptions 覆盖原会话的引擎控制（signal/进度/检查点回调）：
+ * 原会话挂起期间控制句柄已注销，确认后须换用新的运行控制与检查点。
+ */
+export async function continueAfterPlaylistConflict(
+  session: PendingConflictSession,
+  decision: PlaylistConflictDecision,
+  onChoiceNeeded: RunSyncPipelineArgs['onChoiceNeeded'],
+  runtimeOptions: Partial<SyncOptions> = {},
+): Promise<SyncReport> {
+  const { queries, target, engineOptions, conflict, batchSize } = session;
+  const options: SyncOptions = { ...engineOptions, ...runtimeOptions };
+  let playlistId: string;
+  let finalName: string;
+  if (decision === 'reuse') {
+    playlistId = conflict.existingPlaylistId;
+    finalName = conflict.existingPlaylistName;
+    log.info('pipeline.conflict-reuse', '用户选择增量更新到已有歌单', {
+      playlistName: finalName,
+      playlistId,
+    });
+  } else {
+    finalName = conflict.suggestedName;
+    playlistId = await target.createPlaylist(finalName);
+    log.info('pipeline.conflict-new', '用户选择新建歌单', {
+      playlistName: finalName,
+      playlistId,
+    });
+    options.onCheckpoint?.({ stage: 'created', playlistId, added: 0 });
+  }
+
+  const plan = await planSync(queries, target, options);
+  if (plan.choices.length > 0) {
+    log.info('pipeline.conflict-choice-needed', '决策后匹配产生待确认选择', {
+      playlistName: finalName,
+      choices: plan.choices.length,
+    });
+    onChoiceNeeded(plan, finalName, target, batchSize, playlistId);
+    return choiceNeededReport(finalName, plan, playlistId);
+  }
+  return executeSync(plan, [], finalName, target, {
+    ...options,
+    existingPlaylistId: playlistId,
+  });
 }
 
 /** 恢复执行补匹配：复用已匹配项（lookupMapping 命中免搜索），匹配完成后写入已建歌单 */
@@ -609,6 +734,7 @@ export async function resumePendingSyncTask(task: SyncTaskRecord): Promise<void>
       onCheckpoint: checkpoint.onCheckpoint,
       onChoiceNeeded: (plan, finalName, target, batchSize, playlistId) => {
         pendingSyncs.set(task.id, {
+          kind: 'choices',
           platform: task.targetPlatform,
           plan,
           target,
@@ -616,6 +742,13 @@ export async function resumePendingSyncTask(task: SyncTaskRecord): Promise<void>
           playlistId,
           batchSize,
           sourceLocalPlaylistId: task.sourceLocalPlaylistId,
+        });
+      },
+      onPlaylistConflict: (session) => {
+        pendingSyncs.set(task.id, {
+          kind: 'playlist-conflict',
+          platform: task.targetPlatform,
+          ...session,
         });
       },
     });

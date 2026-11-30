@@ -411,43 +411,75 @@ export class MiguAdapter extends BasePlatformAdapter {
   // ==============================
 
   protected async doCreatePlaylist(credential: string, name: string): Promise<string> {
-    const data = await this.call(
-      'POST',
-      `${APP_HOST}/pc/open/api/music-list/add/v2.0`,
-      credential,
-      { body: { title: name, channel: '23', type: 'self_build' } },
-    );
-    const inner = asObject(data.data ?? data.result);
-    const id = pickString(inner.id, inner.musicListId, asObject(inner.result).id);
-    if (!id) {
-      // 真机实测：HTTP 成功（code=000000）但响应未携带可解析的歌单 id，歌单实际已创建
-      // （重试同名会报 100001 名称已存在）。按酷狗同款策略回读歌单列表按名称兜底找回 id。
-      this.log.warn('playlist.create-no-id', '建单响应未携带歌单 id，回读列表兜底', {
-        name,
-        sample: data,
-      });
-      let rows = await this.fetchPlaylists(credential, '');
-      let hit = rows.find((r) => r.name.trim() === name.trim());
-      if (!hit) {
-        // 平台列表可能有秒级同步延迟：未找到时稍等重试一次
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        rows = await this.fetchPlaylists(credential, '');
-        hit = rows.find((r) => r.name.trim() === name.trim());
-      }
-      if (!hit?.id) {
-        this.log.error('playlist.create-fallback-miss', '回读列表未找到刚创建的歌单', {
+    try {
+      const data = await this.call(
+        'POST',
+        `${APP_HOST}/pc/open/api/music-list/add/v2.0`,
+        credential,
+        { body: { title: name, channel: '23', type: 'self_build' } },
+      );
+      const inner = asObject(data.data ?? data.result);
+      const id = pickString(inner.id, inner.musicListId, asObject(inner.result).id);
+      if (!id) {
+        // 真机实测：HTTP 成功（code=000000）但响应未携带可解析的歌单 id，歌单实际已创建
+        // （重试同名会报 100001 名称已存在）。按酷狗同款策略回读歌单列表按名称兜底找回 id。
+        this.log.warn('playlist.create-no-id', '建单响应未携带歌单 id，回读列表兜底', {
           name,
-          sample: rows.slice(0, 3).map((r) => r.name),
+          sample: data,
         });
-        throw new Error('咪咕音乐：创建歌单失败');
+        const hit = await this.findPlaylistByName(credential, name);
+        if (!hit?.id) {
+          this.log.error('playlist.create-fallback-miss', '回读列表未找到刚创建的歌单', {
+            name,
+          });
+          throw new Error('咪咕音乐：创建歌单失败');
+        }
+        this.log.info('playlist.create-fallback-hit', '回读列表找回歌单 id', {
+          name,
+          id: hit.id,
+        });
+        return hit.id;
       }
-      this.log.info('playlist.create-fallback-hit', '回读列表找回歌单 id', {
-        name,
-        id: hit.id,
-      });
-      return hit.id;
+      return id;
+    } catch (e) {
+      // 名称已存在（100001）：同名检测漏网/竞态兜底——幂等复用已有歌单继续增量同步，
+      // 不再让任务整体失败；回读不到时保持原错误抛出。
+      if (e instanceof Error && e.message.includes('(100001)')) {
+        this.log.warn('playlist.create-name-exists', '目标平台已存在同名歌单，回读列表复用', {
+          name,
+        });
+        const hit = await this.findPlaylistByName(credential, name);
+        if (hit?.id) {
+          this.log.info('playlist.create-name-exists-reused', '复用已有歌单继续同步', {
+            name,
+            id: hit.id,
+          });
+          return hit.id;
+        }
+      }
+      throw e;
     }
-    return id;
+  }
+
+  /** 按名称回读歌单列表找回 id（平台列表可能有秒级同步延迟：未找到时稍等重试一次） */
+  private async findPlaylistByName(
+    credential: string,
+    name: string,
+  ): Promise<PlatformPlaylist | undefined> {
+    let rows = await this.fetchPlaylists(credential, '');
+    let hit = rows.find((r) => r.name.trim() === name.trim());
+    if (!hit) {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      rows = await this.fetchPlaylists(credential, '');
+      hit = rows.find((r) => r.name.trim() === name.trim());
+    }
+    if (!hit) {
+      this.log.warn('playlist.name-lookup-miss', '按名称回读列表未找到歌单', {
+        name,
+        sample: rows.slice(0, 3).map((r) => r.name),
+      });
+    }
+    return hit;
   }
 
   protected async doAddSongs(

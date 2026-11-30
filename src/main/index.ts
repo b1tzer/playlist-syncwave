@@ -7,7 +7,12 @@ import { platformModules } from '../platforms';
 import { registerPlatform, getPlatform, resolveAdapter, listPlatforms } from './platformRegistry';
 import type { AdapterContext } from '../platforms/meta';
 import { executeSync } from '@core/sync/syncPlaylist';
-import { SyncAbortedError, type SyncMatchedResource, type SyncSelection } from '@core/models/sync';
+import {
+  SyncAbortedError,
+  type PlaylistConflictDecision,
+  type SyncMatchedResource,
+  type SyncSelection,
+} from '@core/models/sync';
 import type { MatchQuery } from '@core/models/match';
 import { logCenter } from './logging/logCenter';
 import {
@@ -38,6 +43,7 @@ import {
   abortRunningSync,
   skipRunningSync,
   registerLocalPlaylistSyncTarget,
+  continueAfterPlaylistConflict,
 } from './syncPipeline';
 import {
   broadcastAccountsChanged,
@@ -1025,12 +1031,21 @@ ipcMain.handle(
             onCheckpoint: checkpoint.onCheckpoint,
             onChoiceNeeded: (plan, finalName, target, batchSize, playlistId) => {
               pendingSyncs.set(taskId, {
+                kind: 'choices',
                 platform,
                 plan,
                 target,
                 playlistName: finalName,
                 playlistId,
                 batchSize,
+                sourceLocalPlaylistId: payload.sourceLocalPlaylistId,
+              });
+            },
+            onPlaylistConflict: (session) => {
+              pendingSyncs.set(taskId, {
+                kind: 'playlist-conflict',
+                platform,
+                ...session,
                 sourceLocalPlaylistId: payload.sourceLocalPlaylistId,
               });
             },
@@ -1420,7 +1435,9 @@ ipcMain.handle('platform:pending-confirm', () =>
         taskId,
         platform: p.platform,
         playlistName: p.playlistName,
-        choices: p.plan.choices,
+        kind: p.kind,
+        choices: p.kind === 'choices' ? p.plan.choices : [],
+        conflict: p.kind === 'playlist-conflict' ? p.conflict : undefined,
       })),
     undefined,
     'debug',
@@ -1448,6 +1465,9 @@ ipcMain.handle(
       async () => {
         const pending = pendingSyncs.get(taskId);
         if (!pending) throw new Error('同步会话已过期，请重新解析');
+        if (pending.kind !== 'choices') {
+          throw new Error('同步会话类型不匹配，请重新解析');
+        }
         pendingSyncs.delete(taskId);
         ipcLog.info('platform.confirm-sync', '用户确认选择，开始写入', {
           platform,
@@ -1533,6 +1553,117 @@ ipcMain.handle(
         }
       },
       { platform, taskId, selections: selections.length },
+    ),
+);
+
+ipcMain.handle(
+  'platform:confirm-playlist-conflict',
+  (event, platform: string, taskId: string, decision: PlaylistConflictDecision) =>
+    ipcLog.time(
+      'platform.confirm-playlist-conflict',
+      async () => {
+        const pending = pendingSyncs.get(taskId);
+        if (!pending) throw new Error('同步会话已过期，请重新解析');
+        if (pending.kind !== 'playlist-conflict') {
+          throw new Error('同步会话类型不匹配，请重新解析');
+        }
+        if (decision !== 'reuse' && decision !== 'new') {
+          throw new Error('无效的同名歌单处理方式');
+        }
+        pendingSyncs.delete(taskId);
+        ipcLog.info('platform.confirm-playlist-conflict', '用户确认同名歌单处理方式，继续同步', {
+          platform,
+          taskId,
+          decision,
+          existingPlaylistId: pending.conflict.existingPlaylistId,
+        });
+        // 主进程侧检查点持久化：写入阶段定期落库（playlistId/added），中断后可续写
+        const checkpoint = createTaskCheckpoint(taskId);
+        const notify = (ratio: number, stage: 'matching' | 'adding') => {
+          checkpoint.onProgress(ratio);
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('sync:progress', { platform, taskId, ratio, stage });
+          }
+        };
+        const control = beginRunningSync(taskId);
+        try {
+          // 决策后继续：复用已有歌单（增量更新）或按建议名新建；匹配产生候选时再次挂起逐首选择
+          // 原会话挂起期间控制句柄已注销：传入新的 signal/进度/明细/检查点回调
+          const report = await continueAfterPlaylistConflict(
+            pending,
+            decision,
+            (plan, finalName, target, batchSize, playlistId) => {
+              pendingSyncs.set(taskId, {
+                kind: 'choices',
+                platform,
+                plan,
+                target,
+                playlistName: finalName,
+                playlistId,
+                batchSize,
+                sourceLocalPlaylistId: pending.sourceLocalPlaylistId,
+              });
+            },
+            {
+              signal: control.signal,
+              skipCheck: control.skipCheck,
+              onProgress: notify,
+              onStep: (item) => {
+                if (!event.sender.isDestroyed()) {
+                  event.sender.send('sync:step', { taskId, item });
+                }
+                checkpoint.onStep(item);
+              },
+              onCheckpoint: checkpoint.onCheckpoint,
+            },
+          );
+          if (report.status === 'choice-needed') {
+            // 决策后仍有逐首候选待选择：任务保持 running，会话由渲染层确认弹窗接管
+            checkpoint.persistFinal({ status: 'running', progress: 1 });
+            return report;
+          }
+          if (report.playlistId !== '') {
+            playlistCacheStore.markStalePlaylists(platform);
+          }
+          registerLocalPlaylistSyncTarget(
+            pending.sourceLocalPlaylistId,
+            platform,
+            report.playlistId,
+          );
+          notifySyncResult(report.playlistName, report.added, report.failed.length);
+          // 终态兜底落库：确认路径同样不依赖渲染层写回
+          checkpoint.persistFinal({
+            status: report.playlistId !== '' ? 'done' : 'failed',
+            progress: 1,
+          });
+          return report;
+        } catch (e) {
+          if (e instanceof SyncAbortedError) {
+            ipcLog.info('platform.confirm-playlist-conflict', '写入被用户停止', {
+              platform,
+              taskId,
+            });
+            notifySyncStopped(pending.playlistName);
+            registerLocalPlaylistSyncTarget(
+              pending.sourceLocalPlaylistId,
+              platform,
+              e.partial.playlistId ?? '',
+            );
+            checkpoint.persistFinal({ status: 'stopped', progress: 1 });
+            return stoppedReport(e.partial, pending.playlistName);
+          }
+          // 整体异常：主进程侧兜底归为失败（会话已删除，任务不得停留在 running）
+          checkpoint.persistFinal({
+            status: 'failed',
+            progress: 1,
+            failedDetail: [e instanceof Error ? e.message : String(e)],
+          });
+          throw e;
+        } finally {
+          control.done();
+        }
+      },
+      { platform, taskId, decision },
     ),
 );
 

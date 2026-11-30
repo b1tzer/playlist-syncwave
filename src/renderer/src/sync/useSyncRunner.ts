@@ -125,6 +125,7 @@ export function useSyncRunner() {
           log.info('runner.choice-needed', '同步需要手动选择', {
             targetPlatform,
             choices: rep.choices.length,
+            playlistConflict: rep.playlistConflict ? rep.playlistConflict.existingPlaylistId : '',
           });
           const runningTask: SyncTaskRecord = {
             ...baseTask,
@@ -137,12 +138,14 @@ export function useSyncRunner() {
             playlistId: rep.playlistId || undefined,
           };
           useAppStore.getState().upsertTask(runningTask);
-          // 会话进入 appStore：分步确认弹窗接管选择流程
+          // 会话进入 appStore：同名歌单冲突弹窗优先，逐首候选选择弹窗随后
           useAppStore.getState().setPendingConfirm({
             syncTaskId,
             task: runningTask,
             target: targetPlatform,
+            kind: rep.playlistConflict ? 'playlist-conflict' : 'songs',
             choices: rep.choices,
+            ...(rep.playlistConflict ? { playlistConflict: rep.playlistConflict } : {}),
           });
           return;
         }

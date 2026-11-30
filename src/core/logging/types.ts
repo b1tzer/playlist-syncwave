@@ -13,6 +13,8 @@ export interface LogErrorInfo {
   name: string;
   message: string;
   stack?: string;
+  /** 根因（Error.cause，仅一层）：如 fetch failed 的 ECONNREFUSED/ETIMEDOUT 网络底层错误 */
+  cause?: { name?: string; message?: string };
 }
 
 /**

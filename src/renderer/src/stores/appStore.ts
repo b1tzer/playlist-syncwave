@@ -200,13 +200,16 @@ export const useAppStore = create<AppState>()((set, get) => ({
           };
           log.info('app.pending-confirm-restored', '恢复待确认同步会话', {
             taskId: info.taskId,
+            kind: info.kind ?? 'songs',
             choices: info.choices.length,
           });
           get().setPendingConfirm({
             syncTaskId: info.taskId,
             task,
             target: info.platform,
+            kind: info.kind ?? 'songs',
             choices: info.choices,
+            ...(info.conflict ? { playlistConflict: info.conflict } : {}),
           });
         } catch (e) {
           log.warn('app.pending-confirm-restore-failed', '查询待确认会话失败', {
@@ -338,9 +341,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
  * 把未查询完成的平台误显示为可用。
  */
 export const selectConfiguredPlatforms = (s: AppState): PlatformMeta[] =>
-  s.platforms.filter(
-    (p) => s.accounts[p.id] !== null && s.accounts[p.id] !== undefined,
-  );
+  s.platforms.filter((p) => s.accounts[p.id] !== null && s.accounts[p.id] !== undefined);
 
 export const selectRunningTasksCount = (s: AppState): number =>
   s.tasks.filter((t) => t.status === 'running').length;

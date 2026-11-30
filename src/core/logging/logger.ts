@@ -83,11 +83,17 @@ export function errorMessage(error: unknown): string {
 function extractErrorInfo(error: unknown): LogErrorInfo | undefined {
   if (error === undefined || error === null) return undefined;
   if (error instanceof Error) {
-    return {
+    const info: LogErrorInfo = {
       name: error.name,
       message: error.message,
       stack: error.stack,
     };
+    // 根因链一层（如 undici fetch failed 的 cause：ECONNREFUSED/ETIMEDOUT）：
+    // 网络类错误排查的关键信息，仅序列化 name/message 防止嵌套膨胀
+    if (error.cause instanceof Error && error.cause !== error) {
+      info.cause = { name: error.cause.name, message: error.cause.message };
+    }
+    return info;
   }
   if (typeof error === 'string') return { name: 'Error', message: error };
   // 对象异常（如平台接口抛出的 { body: { code, message } }）：序列化记录真实内容（脱敏）

@@ -299,6 +299,47 @@ describe('MiguAdapter — H5 接口', () => {
     }
   });
 
+  it('建单：100001 名称已存在（同名检测漏网兜底）→ 回读列表复用已有歌单 id', async () => {
+    const { handler } = makeHandler((_method, url) => {
+      if (url.pathname === '/pc/open/api/music-list/add/v2.0') {
+        return json({ code: '100001', info: '歌单名称已存在,换一个吧' });
+      }
+      if (url.pathname === '/user/h5/my-music-list/v1.0') {
+        return json({
+          code: '000000',
+          data: { list: [{ musicListId: 'existing-1', title: '新歌单' }] },
+        });
+      }
+      return json({ code: '000000' });
+    });
+    const adapter = new MiguAdapter(handler, {});
+    // 幂等复用：同步不因重名失败，返回已有歌单继续增量写入
+    await expect(adapter.createPlaylist('pacm-1', '新歌单')).resolves.toBe('existing-1');
+  });
+
+  it('建单：100001 且回读列表未找到同名 → 保持原错误抛出（不吞错）', async () => {
+    vi.useFakeTimers();
+    try {
+      const { handler } = makeHandler((_method, url) => {
+        if (url.pathname === '/pc/open/api/music-list/add/v2.0') {
+          return json({ code: '100001', info: '歌单名称已存在,换一个吧' });
+        }
+        if (url.pathname === '/user/h5/my-music-list/v1.0') {
+          return json({ code: '000000', data: { list: [] } });
+        }
+        return json({ code: '000000' });
+      });
+      const adapter = new MiguAdapter(handler, {});
+      const pending = adapter.createPlaylist('pacm-1', '新歌单');
+      // 断言先挂载，避免 advanceTimers 触发 reject 时产生未处理的拒绝
+      const assertion = expect(pending).rejects.toThrow('(100001)');
+      await vi.advanceTimersByTimeAsync(800);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('token 轮换：响应 Set-Cookie 新 pacmtoken → keepAlive 返回续期凭证', async () => {
     const { handler } = makeHandler((_method, url) => {
       if (url.pathname === '/mgateway/api/checkPacMtoken') return json({ code: '000000' });

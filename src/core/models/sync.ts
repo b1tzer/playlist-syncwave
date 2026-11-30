@@ -1,5 +1,5 @@
 import type { MatchQuery } from './match';
-import type { PlatformSong } from './platform';
+import type { PlatformPlaylist, PlatformSong } from './platform';
 
 /** 缓存命中的映射结果 */
 export interface MappingHit {
@@ -18,6 +18,8 @@ export interface SyncTarget {
   createPlaylist(name: string): Promise<string>;
   /** 批量添加歌曲 */
   addSongs(playlistId: string, songIds: string[]): Promise<void>;
+  /** 目标平台歌单列表（可选）：建单前同名检测用；未提供则跳过检测 */
+  listPlaylists?(): Promise<PlatformPlaylist[]>;
   /** 查询映射缓存（可选）：命中人工确认映射时跳过搜索 */
   lookupMapping?(query: MatchQuery): MappingHit | null;
   /** 记录自动匹配结果到缓存（可选） */
@@ -72,6 +74,19 @@ export interface SyncChoice {
   candidates: PlatformSong[];
 }
 
+/** 目标平台已存在同名歌单：建单前检测到，等待用户选择「增量更新 / 新建」 */
+export interface PlaylistConflict {
+  /** 已有歌单 ID（用户选增量更新时复用） */
+  existingPlaylistId: string;
+  /** 已有歌单名 */
+  existingPlaylistName: string;
+  /** 建议的新歌单名（原名(2) 递增，避开已有名称；用户选新建时使用） */
+  suggestedName: string;
+}
+
+/** 同名歌单冲突的用户决策 */
+export type PlaylistConflictDecision = 'reuse' | 'new';
+
 /** 用户对某个 choice 的选择 */
 export interface SyncSelection {
   /** plan.choices 的下标 */
@@ -94,7 +109,7 @@ export interface SyncPlan {
 }
 
 export interface SyncReport {
-  /** done：已建单完成；choice-needed：存在同歌不同作者，等待手动选择；stopped：用户主动停止 */
+  /** done：已建单完成；choice-needed：存在同歌不同作者或同名歌单冲突，等待用户决策；stopped：用户主动停止 */
   status: 'done' | 'choice-needed' | 'stopped';
   /** 歌单名 */
   playlistName: string;
@@ -106,6 +121,8 @@ export interface SyncReport {
   failed: SyncFailedItem[];
   /** status 为 choice-needed 时非空 */
   choices: SyncChoice[];
+  /** 目标平台存在同名歌单（status 为 choice-needed 且本字段存在时，优先处理歌单冲突） */
+  playlistConflict?: PlaylistConflict;
   /** 逐首处理明细（详情清单） */
   items: SyncItemResult[];
   /** 第一首歌曲的匹配结果风格（用于自动命名歌单） */
@@ -234,6 +251,10 @@ export interface PendingConfirmSession {
   task: SyncTaskRecord;
   /** 目标平台 id */
   target: string;
+  /** 会话类型：songs 逐首候选选择；playlist-conflict 同名歌单处理方式 */
+  kind?: 'songs' | 'playlist-conflict';
   /** 同歌不同作者、待手动选择的候选项 */
   choices: SyncChoice[];
+  /** kind 为 playlist-conflict 时的冲突信息 */
+  playlistConflict?: PlaylistConflict;
 }

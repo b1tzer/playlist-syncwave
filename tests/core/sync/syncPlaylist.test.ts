@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
-import { executeSync, planSync, resumeSync, syncPlaylist } from '@core/sync/syncPlaylist';
+import {
+  executeSync,
+  findSameNamePlaylist,
+  planSync,
+  resumeSync,
+  suggestNewPlaylistName,
+  syncPlaylist,
+} from '@core/sync/syncPlaylist';
 import {
   SearchError,
   SyncAbortedError,
@@ -7,7 +14,7 @@ import {
   type SyncTarget,
 } from '@core/models/sync';
 import type { MatchQuery } from '@core/models/match';
-import type { PlatformSong } from '@core/models/platform';
+import type { PlatformPlaylist, PlatformSong } from '@core/models/platform';
 
 const song = (id: string, title: string, artist: string, genre?: string): PlatformSong => ({
   id,
@@ -1029,5 +1036,37 @@ describe('同步引擎 — 检查点与断点续写（定期保存/重启恢复�
       onStep: (item) => steps.push({ status: item.status, songId: item.songId }),
     });
     expect(steps).toEqual([{ status: 'matched', songId: '2' }]);
+  });
+});
+
+describe('同名歌单检测与命名建议（建单前冲突提示）', () => {
+  const playlist = (id: string, name: string): PlatformPlaylist => ({
+    id,
+    name,
+    songCount: 0,
+  });
+
+  it('findSameNamePlaylist：精确同名（首尾空白不敏感）命中', () => {
+    const rows = [playlist('p1', '精选歌单12'), playlist('p2', '另一个歌单')];
+    expect(findSameNamePlaylist(rows, ' 精选歌单12 ')).toBe(rows[0]);
+    expect(findSameNamePlaylist(rows, '不存在的')).toBeUndefined();
+  });
+
+  it('findSameNamePlaylist：同名不匹配但名称相近不误判', () => {
+    const rows = [playlist('p1', '精选歌单12(2)')];
+    expect(findSameNamePlaylist(rows, '精选歌单12')).toBeUndefined();
+  });
+
+  it('suggestNewPlaylistName：无冲突返回原名', () => {
+    expect(suggestNewPlaylistName('精选歌单12', ['别的歌单'])).toBe('精选歌单12');
+  });
+
+  it('suggestNewPlaylistName：冲突时递增后缀避开已有名称', () => {
+    const existing = ['精选歌单12', '精选歌单12(2)', '精选歌单12(3)'];
+    expect(suggestNewPlaylistName('精选歌单12', existing)).toBe('精选歌单12(4)');
+  });
+
+  it('suggestNewPlaylistName：空名回退未命名歌单', () => {
+    expect(suggestNewPlaylistName('  ', ['未命名歌单'])).toBe('未命名歌单(2)');
   });
 });
