@@ -649,11 +649,8 @@ export default function PlaylistSection() {
         <div className="mt-6 flex flex-col items-center rounded-lg border border-dashed border-outline-variant bg-surface-container-low px-6 py-14 text-center">
           <span className="material-symbols-outlined text-5xl text-outline">queue_music</span>
           <p className="mt-3 font-body-md text-body-md text-on-surface-variant">
-            {t('playlist.loginFirst')}
-          </p>
-          <p className="mt-1 font-label-sm text-label-sm text-outline">
             {platforms.length === 0
-              ? t('playlist.noPlatformHint')
+              ? t('playlist.loginFirst')
               : t('playlist.loginHint', {
                   platform: platforms.find((p) => p.id === active)?.name ?? active,
                 })}

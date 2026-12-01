@@ -482,15 +482,17 @@ export default function ConfirmSyncDialog() {
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
-            {/* 目标歌曲（用户歌单里的歌名与歌手） */}
-            <div className="rounded-lg border border-outline-variant bg-surface-container-low p-3">
-              <p className="font-label-mono text-label-mono text-outline">TARGET TRACK</p>
-              <p className="mt-1 font-body-md text-body-md font-medium">{target.title}</p>
-              {target.artist && (
-                <p className="font-label-md text-label-md text-on-surface-variant">
-                  {target.artist}
-                </p>
-              )}
+            {/* 目标歌曲（用户歌单里的歌名与歌手）：图标卡片与候选列表的视觉区分代替文字标签 */}
+            <div className="flex items-start gap-2.5 rounded-lg border border-outline-variant bg-surface-container-low p-3">
+              <span className="material-symbols-outlined text-lg text-tertiary">music_note</span>
+              <div className="min-w-0 flex-1">
+                <p className="font-body-md text-body-md font-medium">{target.title}</p>
+                {target.artist && (
+                  <p className="font-label-md text-label-md text-on-surface-variant">
+                    {target.artist}
+                  </p>
+                )}
+              </div>
             </div>
 
             {skippedThis && (
@@ -500,12 +502,8 @@ export default function ConfirmSyncDialog() {
               </p>
             )}
 
-            <p className="mt-4 font-label-sm text-label-sm text-on-surface-variant">
-              {t('confirmDialog.pickHint')}
-            </p>
-
             {/* 候选版本列表：按固定模板渲染（封面 + 歌名 + 歌手 + 专辑 + 时长） */}
-            <ul className="mt-2 space-y-2">
+            <ul className="mt-3 space-y-2">
               {choice.candidates.map((c) => (
                 <li key={c.id}>
                   <CandidateCard

@@ -167,9 +167,6 @@ export default function SyncHistory() {
       </div>
 
       <div className="mt-6 flex flex-wrap items-center gap-2 font-label-sm text-label-sm text-on-surface-variant">
-        <span className="material-symbols-outlined text-sm">terminal</span>
-        <span>{t('syncHistory.logTitle')}</span>
-        <span className="mx-2 h-3 w-px bg-outline-variant" />
         <FilterChip
           label={t('syncHistory.allTasks')}
           count={tasks.length}
@@ -275,9 +272,6 @@ export default function SyncHistory() {
             <span className="material-symbols-outlined text-5xl text-outline">sync_alt</span>
             <p className="mt-3 font-body-md text-body-md text-on-surface-variant">
               {tasks.length === 0 ? t('syncHistory.empty') : t('syncHistory.filterEmpty')}
-            </p>
-            <p className="mt-1 font-label-sm text-label-sm text-outline">
-              {tasks.length === 0 ? t('syncHistory.emptyHint') : t('syncHistory.filterEmptyHint')}
             </p>
             <button
               onClick={tasks.length === 0 ? handleNewTask : () => setStatusFilter([])}

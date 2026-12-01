@@ -464,9 +464,6 @@ export default function LoginSection() {
                 <p className="mt-3 text-center font-label-md text-label-md text-on-surface-variant">
                   {qrStatus ? t(QR_STATUS_LABELS[qrStatus]) : ''}
                 </p>
-                <p className="mt-1 text-center font-label-sm text-label-sm text-outline">
-                  {t('login.qrHint')}
-                </p>
               </>
             ) : (
               <p className="py-10 text-center font-label-md text-label-md text-on-surface-variant">

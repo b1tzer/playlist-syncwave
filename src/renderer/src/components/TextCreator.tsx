@@ -265,9 +265,6 @@ export default function TextCreator() {
   return (
     <div>
       <h1 className="font-headline-lg text-headline-lg font-semibold">{t('textCreator.title')}</h1>
-      <p className="mt-1 font-body-md text-body-md text-on-surface-variant">
-        {t('textCreator.subtitle')}
-      </p>
 
       <div className="mt-4 rounded-lg border border-outline-variant bg-surface-container-low">
         {/* 顶部工具行：歌单名（左上）+ 目标平台图标（右上，选中高亮未选置灰） */}

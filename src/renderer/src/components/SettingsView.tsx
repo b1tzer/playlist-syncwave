@@ -15,7 +15,8 @@ const log = createRendererLogger('renderer.settings');
 interface SettingRowProps {
   icon: string;
   title: string;
-  description: string;
+  /** 设置项说明：自解释的项可省略（如「关于」） */
+  description?: string;
   children?: ReactNode;
   /** 控件下方补充内容（如更新状态行） */
   extra?: ReactNode;
@@ -29,7 +30,9 @@ function SettingRow({ icon, title, description, children, extra }: SettingRowPro
           <span className="material-symbols-outlined text-lg text-on-surface-variant">{icon}</span>
           <div>
             <p className="font-body-md text-body-md font-medium">{title}</p>
-            <p className="font-label-sm text-label-sm text-on-surface-variant">{description}</p>
+            {description && (
+              <p className="font-label-sm text-label-sm text-on-surface-variant">{description}</p>
+            )}
           </div>
         </div>
         {children}
@@ -388,7 +391,9 @@ export default function SettingsView() {
   const query = search.trim().toLowerCase();
   const matchesSearch = (row: RowDef): boolean => {
     if (!query) return true;
-    return row.title.toLowerCase().includes(query) || row.desc.toLowerCase().includes(query);
+    return (
+      row.title.toLowerCase().includes(query) || row.desc?.toLowerCase().includes(query) === true
+    );
   };
   const visibleRows = rows.filter((row) => {
     if (!matchesSearch(row)) return false;
@@ -409,11 +414,6 @@ export default function SettingsView() {
           </h2>
           {sectionId === 'advanced' && (
             <div className="flex items-center gap-3">
-              {!advancedOpen && (
-                <span className="font-label-sm text-label-sm text-outline">
-                  {t('settings.sectionAdvancedHint')}
-                </span>
-              )}
               <button
                 onClick={handleResetTuning}
                 className="rounded-md px-2 py-1 font-label-sm text-label-sm text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-primary"

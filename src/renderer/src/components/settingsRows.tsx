@@ -16,7 +16,8 @@ export interface RowDef {
   section: SectionId;
   icon: string;
   title: string;
-  desc: string;
+  /** 设置项说明：自解释的项可省略（如「关于」） */
+  desc?: string;
   control: ReactNode;
   extra?: ReactNode;
 }
@@ -424,7 +425,6 @@ export function buildSettingsRows(ctx: SettingsRowsCtx): RowDef[] {
       section: 'about',
       icon: 'info',
       title: t('settings.about'),
-      desc: t('settings.aboutDesc'),
       control: (
         <div className="flex items-center gap-3">
           <span className="font-label-mono text-label-mono text-outline">

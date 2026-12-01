@@ -488,9 +488,13 @@ export default function LocalPlaylistPanel() {
             <p className="font-body-md text-body-md text-on-surface-variant">
               {t('localPlaylist.empty')}
             </p>
-            <p className="max-w-sm font-label-sm text-label-sm text-outline">
-              {t('localPlaylist.emptyHint')}
-            </p>
+            <button
+              onClick={openCreateForm}
+              className="mt-2 flex items-center gap-2 rounded-lg border border-outline-variant px-4 py-2 font-label-md text-label-md text-primary transition-colors hover:bg-surface-container-high"
+            >
+              <span className="material-symbols-outlined text-sm">add</span>
+              {t('localPlaylist.new')}
+            </button>
           </div>
         ) : (
           <>
