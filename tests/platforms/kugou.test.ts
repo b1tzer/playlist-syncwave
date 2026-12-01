@@ -662,7 +662,7 @@ describe('KugouAdapter — 映射契约', () => {
       DEVICE,
     );
     await expect(limited.searchSongs('c', '晴天')).rejects.toMatchObject({
-      message: '酷狗：操作频繁',
+      message: '酷狗音乐：操作太频繁，请稍后重试',
       retryable: true,
       rateLimited: true,
     });

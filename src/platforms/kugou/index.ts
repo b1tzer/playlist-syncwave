@@ -983,7 +983,12 @@ export class KugouAdapter extends BasePlatformAdapter {
         retryable,
         message: err.message,
       });
-      throw new SearchError(err.message, retryable, rateLimited);
+      // 限流源头友好化：message 直接可展示；非限流错误保持原始文案（技术细节由日志记录）
+      throw new SearchError(
+        rateLimited ? '酷狗音乐：操作太频繁，请稍后重试' : err.message,
+        retryable,
+        rateLimited,
+      );
     }
   }
 

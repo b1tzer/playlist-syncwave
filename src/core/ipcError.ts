@@ -35,3 +35,16 @@ const TECHNICAL_PATTERN =
 export function isUserReadableMessage(message: string): boolean {
   return !TECHNICAL_PATTERN.test(message) && /[\p{L}\p{N}]/u.test(message) && message.length <= 160;
 }
+
+/**
+ * 用户可读错误文案的唯一实现（错误兜底四层收敛后的单一出口）：
+ * 剥离 IPC 包装后，仅当消息可读时原样返回，否则回退为调用方提供的通用文案。
+ * 所有展示路径共用：toast、任务失败原因、同步历史明细、主进程落库明细。
+ * 平台源头错误应直接产出可读 message（如「网易云音乐：操作太频繁，请稍后重试」），
+ * 技术细节（状态码/网络错误）由主进程日志记录，不进入本函数。
+ */
+export function userFacingErrorMessage(e: unknown, fallback: string): string {
+  const msg = normalizeIpcError(e);
+  if (msg && isUserReadableMessage(msg)) return msg;
+  return fallback;
+}

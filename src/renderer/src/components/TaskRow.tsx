@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import type { TranslationKey, TranslateParams } from '../i18n/translations';
 import { syncItemTitle } from '../sync/helpers';
 import { syncSourceLabel, isLocalSource, sourcePlatformId } from '../sync/sourceLabel';
-import { userFacingErrorMessage } from '../utils/ipcError';
+import { userFacingErrorMessage } from '@core/ipcError';
 import { notifyError } from '../utils/notifyError';
 import { deriveTaskCounts, firstFailureReason, taskSummaryKind } from '@core/sync/taskStats';
 import { useAppStore } from '../stores/appStore';

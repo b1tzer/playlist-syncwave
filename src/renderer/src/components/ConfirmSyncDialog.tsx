@@ -4,7 +4,7 @@ import { createRendererLogger } from '../logging/rendererLogger';
 import { useI18n } from '../i18n';
 import { failedDetailLines, formatDuration } from '../sync/helpers';
 import { deriveTaskCounts } from '@core/sync/taskStats';
-import { userFacingErrorMessage } from '../utils/ipcError';
+import { userFacingErrorMessage } from '@core/ipcError';
 import { useAppStore } from '../stores/appStore';
 import CoverImage from './CoverImage';
 
@@ -202,16 +202,9 @@ export default function ConfirmSyncDialog() {
   if (!activeSession) return null;
   const { choices } = activeSession;
   const total = choices.length;
-  const choice = choices[Math.min(current, total - 1)];
   const skippedThis = skips[current] === true;
   // 每首歌都已选定或已跳过时，才允许确认创建歌单
   const allDecided = choices.every((_, i) => selections[i] !== undefined || skips[i] === true);
-
-  // 目标歌曲模板（固定参数，供高亮比对与展示）
-  const target: TargetTrackTemplate = {
-    title: choice.query.title,
-    artist: choice.query.artist,
-  };
 
   const handlePick = (songId: string) => {
     log.info('confirm.pick', '选择候选版本', {
@@ -450,6 +443,16 @@ export default function ConfirmSyncDialog() {
       />
     );
   }
+
+  // songs 会话防御：候选为空（上游异常/会话恢复数据缺失）时直接不渲染，
+  // 避免下方 choice 取到 undefined 崩溃；冲突决策弹窗不依赖 choices，不受影响。
+  if (total === 0) return null;
+  const choice = choices[Math.min(current, total - 1)];
+  // 目标歌曲模板（固定参数，供高亮比对与展示）
+  const target: TargetTrackTemplate = {
+    title: choice.query.title,
+    artist: choice.query.artist,
+  };
 
   return (
     <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">

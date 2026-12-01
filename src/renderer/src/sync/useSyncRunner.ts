@@ -9,7 +9,7 @@ import {
 } from '@core/sync/syncRunner';
 import { createRendererLogger } from '../logging/rendererLogger';
 import { useI18n } from '../i18n';
-import { userFacingErrorMessage } from '../utils/ipcError';
+import { userFacingErrorMessage } from '@core/ipcError';
 import { syncFailedText } from './helpers';
 import { useAppStore } from '../stores/appStore';
 

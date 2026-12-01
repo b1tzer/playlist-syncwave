@@ -125,7 +125,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 |---|---|
 | `npm run typecheck` | 通过（无错误） |
 | `npm run lint` | 通过（无错误） |
-| `npm run test` | 58 个测试文件、669 项测试全部通过（另 9 项真实网络验证，`LIVE_VERIFY=1 npx vitest run tests/live` 时运行） |
+| `npm run test` | 58 个测试文件、666 项测试全部通过（另 9 项真实网络验证，`LIVE_VERIFY=1 npx vitest run tests/live` 时运行） |
 | `npm run build` | 通过（主进程 / preload / renderer 均产出） |
 
 **代码事实核对**（文档与代码同步基准）：
@@ -279,7 +279,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
    - **酷我音乐（中低价值，暂不接）**：TME 系与 QQ 音乐曲库高度重叠，社区库偏老（`kuwoMusicApi` 250 star 但 Node 8 时代），且无扫码登录、个人歌单接口弱；相对已接入的 QQ 音乐增量价值低。
    - **其余低价值**：千千音乐（百度系，衰落、无个人歌单接口）、YouTube Music（无官方 API，`ytmusicapi` 已收到 Google 警告，封号风险）、Deezer（官方 API 完善但中国区不可用、用户群在欧洲）。
    - **结论**：接入优先级 Spotify > 咪咕 > 汽水（先「读」侧）> 酷我不建议 > 千千/YouTube Music/Deezer 不建议。Spotify 走 OAuth 网页登录复用 Apple 模式，咪咕需新增手机号验证码登录形态，汽水先做公开歌单链接解析导入（零登录零签名），写侧待实测。
-5. **架构健康重构清单（2026-11-30 评审，逐项实施中）**：评审发现 12 类设计问题，方案与实施状态如下（顺序 = 实施顺序；每项完成后勾销并核对文档同步清单）：
+5. **架构健康重构清单（2026-11-30 评审，11/12 已解决，第 12 项为已知限制记录备查）**：评审发现 12 类设计问题，方案与实施状态如下：
 
    1. ✅ **schema 双轨漂移无检测**（已解决 2026-11-30）：新增 `tests/main/schemaDrift.test.ts`——「全新库路径」（Store DDL）与「最老内测库路径」（完整迁移链 + Store DDL）及「中途版本续跑路径」三路最终 schema 必须完全一致；漂移即测试失败。
    2. ✅ **`mappings:confirm` 死代码**（已解决 2026-11-30）：删除该 handler（同步确认路径的映射写缓存在 `confirm-sync` 内自动执行，不经该 IPC）。
@@ -289,9 +289,9 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
    6. ✅ **同步明细 JSON blob 全量重写**（已解决 2026-11-30）：v15 迁移建 `sync_task_items` 明细行表并回填存量 detail JSON；Store 三写路径分离——逐首高频 `upsertTaskItem` 单行 upsert、标量节流 `updateTaskFields` 不动行表、终态/恢复写回 `upsertTask` 全量替换主行+行表；读侧行表有行即权威、无行回退 detail JSON。IPC 协议 `SyncTaskRecord.detail` 不变，渲染层零改动。新增 `tests/main/syncTaskItems.test.ts` 6 项。
    7. ✅ **缓存 schema 版本全局单值**（已解决 2026-11-30）：`PLAYLIST_CACHE_SCHEMA_BASE_VERSION=7` + 平台级覆盖 `PLAYLIST_CACHE_SCHEMA_BY_PLATFORM`，service 经 `playlistCacheSchemaVersion(platform)` 取版本；单平台映射变化只该平台缓存重验。新增 `tests/core/cachePolicy.test.ts` 2 项。
    8. ✅ **`PlaylistSection.tsx` 1397 行**（已解决 2026-11-30）：数据加载层抽 `hooks/usePlaylistData.ts`（分页拉取/缓存兜底/后台刷新订阅/可见性刷新/行级高亮/管理操作就地修补），跨平台同步编排抽 `hooks/usePlaylistSync.ts`（多选各建各单 + 本地快照登记 + 空单跳过计数）；组件保留交互与渲染，**1397 → 970 行**（剩余主要为 JSX 与右键菜单交互）。
-   9. **QQ 音乐进程内 Koa HTTP 服务（根基性，方案已定、未实施）**：主进程 `require` 副作用启动 Koa+MQTT 服务，业务请求 loopback 转发（`qqmusic/index.ts:660-688`），附带 `process.env` 污染、`findFreePort` TOCTOU、EPIPE 全局吞、测试/生产双形态。方案：Koa 服务移入 Electron `utilityProcess` 子进程（`main/qqApiWorker.ts` + `scripts/qq-api-server.mjs` 收敛为同一 worker 入口），适配器经 MessagePort 转发请求；测试注入 `HttpHandler` 的既有通道保留不动。风险最高，**待具备真机验证条件后实施（登录/搜索/写接口真机实测）**。
+   9. ✅ **QQ 音乐进程内 Koa HTTP 服务（根基性，已解决 2026-11-30）**：Koa+MQTT 服务移入 Electron `utilityProcess` 子进程——`main/qqApiWorker.ts`（子进程入口：找端口/会话密钥/require 库/消息协议转发）经 electron-vite `?modulePath` 导入构建（产物 `out/main/chunks/qqApiWorker-*.js`，随 `out/**` 进 asar），主进程 `main/qqApiProcess.ts`（`startQqApiHost`）fork 并封装为 `HttpHandler`，经 `AdapterContext.forkRequestHost` 注入 qqmusic 适配器（平台代码仍不依赖 electron，测试注入通道保留）。消除：主进程 `process.env` 污染、进程内 HTTP 服务、崩溃面扩散（worker 崩了只挂子进程，in-flight 快速失败）。**验证**：`scripts/qq-worker-smoke.cjs` 冒烟（fork → ready → 真实匿名接口返回 200+unikey，exit 0）；打包形态实测（`electron-builder --dir` 产物运行：asar 内 fork 成功 + 正式凭证 `login.status` 真实请求完成）；修复过一处 ready Promise 懒创建竞态（ready 事件先到被吞 → 请求永久挂起，打包实测暴露）。剩余人工项：打包安装包内的扫码登录/写接口真机复核。
    10. ✅ **酷狗 github commit 直连依赖**（已解决 2026-11-30）：`npm pack` 固定 commit 产物为 `vendor/kugoumusicapi-1.6.3.tgz`（345KB，含 LICENSE）入库，`package.json` 依赖改 `file:vendor/...tgz`；可审计、断供不坏，适配器代码零改动。**升级方式**：新 commit 后重新 `npm pack ./node_modules/kugoumusicapi --pack-destination vendor` 并替换 tgz 与 package.json 引用。
-   11. **错误兜底四层重复**：同一「技术性报错过滤」在 preload/渲染/展示组件/主进程明细四处各实现一遍。方案：`SearchError` 等源头错误类型加 `userMessage` 字段（平台适配器构造时填充），`userFacingErrorMessage` 优先取 `userMessage`，其余三层逐步收敛为透传。
+   11. ✅ **错误兜底四层重复**（已解决 2026-11-30）：过滤逻辑收敛为 `core/ipcError.ts` 的 `userFacingErrorMessage` 单一实现——删除渲染层 `utils/ipcError.ts` 重复实现，5 处调用点（useSyncRunner/TaskRow/TaskCenter/ConfirmSyncDialog/sync helpers）与主进程 `failedDetailLines` 全部改走 core；历史数据兜底过滤（TaskRow 展示处）继续沿用同一函数。源头友好化：网易云/QQ/酷狗限流错误 message 直接产出可读文案（「XX音乐：操作太频繁，请稍后重试」，与 Apple/Spotify/咪咕既有模式对齐），技术细节由日志记录。四层兜底 → 一处实现 + 多处调用。
    12. **Apple Music 网页登录 DOM 抓取**：`webLoginService` 抓账号菜单 DOM/账户页 iframe 邮箱，Apple 改版即坏。无官方接口，属已知限制：保持现状 + 抓取失败照常登录的降级路径已覆盖；记录备查不实施。
 
 6. **前端架构评审问题（2026-11-28 评审，2026-11-29 全部处理）**：

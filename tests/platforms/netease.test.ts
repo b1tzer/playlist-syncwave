@@ -169,7 +169,7 @@ describe('NeteaseAdapter — 映射契约', () => {
       },
     });
     await expect(new NeteaseAdapter(api).searchSongs('c', '晴天')).rejects.toMatchObject({
-      message: '操作频繁，请稍候再试',
+      message: '网易云音乐：操作太频繁，请稍后重试',
       retryable: true,
       rateLimited: true,
     });

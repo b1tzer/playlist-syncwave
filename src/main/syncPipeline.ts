@@ -32,7 +32,7 @@ import { deriveTaskCounts, markTaskDetailFailed } from '@core/sync/taskStats';
 import { getDatabase } from './appDatabase';
 import { withTimeout as withTimeoutCore } from './withTimeout';
 import { getSetting, syncTuning } from './settingsService';
-import { isUserReadableMessage, normalizeIpcError } from '@core/ipcError';
+import { userFacingErrorMessage } from '@core/ipcError';
 import { notifySyncResult, notifySyncStopped } from './notifications';
 import { logCenter } from './logging/logCenter';
 
@@ -194,14 +194,13 @@ export function registerLocalPlaylistSyncTarget(
 
 /**
  * 失败明细行：`歌名 - 歌手（原因）`（主进程恢复执行终态写入用，与渲染层同格式）。
- * 原因经友好化过滤：剥离 IPC 包装，技术性报错回退通用文案，保证落库/广播内容可直接展示。
+ * 原因经友好化过滤：与渲染层共用 core 的 userFacingErrorMessage，保证落库/广播内容可直接展示。
  */
 export function failedDetailLines(failed: SyncFailedItem[]): string[] {
   const zh = getSetting<string>('language', 'zh-CN') !== 'en-US';
   const fallback = zh ? '同步失败' : 'Sync failed';
   return failed.map((f) => {
-    const reason = normalizeIpcError(f.message ?? '');
-    const readable = reason && isUserReadableMessage(reason) ? reason : fallback;
+    const readable = userFacingErrorMessage(f.message ?? '', fallback);
     return `${f.query.title}${f.query.artist ? ` - ${f.query.artist}` : ''}（${readable}）`;
   });
 }

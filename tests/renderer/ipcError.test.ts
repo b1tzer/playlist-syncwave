@@ -1,38 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ipcErrorMessage, userFacingErrorMessage } from '../../src/renderer/src/utils/ipcError';
 import { isUserReadableMessage, normalizeIpcError } from '../../src/core/ipcError';
-
-describe('ipcErrorMessage — IPC 错误包装解包', () => {
-  it('剥离 Electron invoke 包装还原真实消息', () => {
-    expect(
-      ipcErrorMessage(
-        new Error(
-          "Error invoking remote method 'platform:playlist-remove-songs': Error: Apple Music 官方接口暂不支持从歌单移除歌曲",
-        ),
-      ),
-    ).toBe('Apple Music 官方接口暂不支持从歌单移除歌曲');
-  });
-
-  it('兼容无 Error 前缀的包装', () => {
-    expect(
-      ipcErrorMessage(new Error("Error invoking remote method 'platform:logout': 未知平台")),
-    ).toBe('未知平台');
-  });
-
-  it('非 IPC 包装的消息原样返回', () => {
-    expect(ipcErrorMessage(new Error('尚未登录'))).toBe('尚未登录');
-  });
-
-  it('非 Error 输入安全兜底', () => {
-    expect(ipcErrorMessage('普通字符串错误')).toBe('普通字符串错误');
-    expect(ipcErrorMessage(undefined)).toBe('undefined');
-  });
-
-  it('剥离裸 Error: 前缀（preload 兜底后的残留）', () => {
-    expect(ipcErrorMessage(new Error('Error: 酷狗：创建歌单失败'))).toBe('酷狗：创建歌单失败');
-    expect(ipcErrorMessage(new Error('Error: Error: 已重试 3 次'))).toBe('已重试 3 次');
-  });
-});
 
 describe('normalizeIpcError — 多层包装统一剥离', () => {
   it('只剥一层 invoke 包装，消息内 "Error" 字样保留', () => {
@@ -83,7 +50,9 @@ describe('isUserReadableMessage — 技术性报错识别', () => {
   });
 });
 
-describe('userFacingErrorMessage — 展示统一出口', () => {
+import { userFacingErrorMessage } from '../../src/core/ipcError';
+
+describe('userFacingErrorMessage — 展示统一出口（core 单一实现）', () => {
   it('可读错误原样返回', () => {
     expect(userFacingErrorMessage(new Error('酷狗：创建歌单失败'), '同步失败')).toBe(
       '酷狗：创建歌单失败',

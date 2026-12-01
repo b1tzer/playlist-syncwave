@@ -378,7 +378,10 @@ export class NeteaseAdapter extends BasePlatformAdapter {
       // 405 操作频繁、5xx 网络错误可重试
       const retryable = code === 405 || code === undefined || code >= 500;
       this.log.warn('search.songs', '搜索请求失败', { keyword, code, retryable, message });
-      throw new SearchError(message, retryable, code === 405);
+      // 限流源头友好化：message 直接可展示；非限流错误保持原始文案（技术细节由日志记录）
+      const friendly =
+        code === 405 ? '网易云音乐：操作太频繁，请稍后重试' : message;
+      throw new SearchError(friendly, retryable, code === 405);
     }
     const songs = asObject(asObject(res.body).result).songs;
     return asArray(songs).map(mapTrack);

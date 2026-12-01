@@ -1,7 +1,7 @@
 import { normalize } from '@core/matcher/matchSong';
 import type { SyncFailedItem } from '@core/models/sync';
 import type { TranslationKey, TranslateParams } from '../i18n/translations';
-import { userFacingErrorMessage } from '../utils/ipcError';
+import { userFacingErrorMessage } from '@core/ipcError';
 
 export type Translate = (key: TranslationKey, params?: TranslateParams) => string;
 

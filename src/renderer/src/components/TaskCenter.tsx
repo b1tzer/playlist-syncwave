@@ -3,7 +3,7 @@ import type { SyncTaskStatus } from '@core/models/sync';
 import { deriveTaskCenterState } from '@core/sync/taskCenter';
 import { useI18n } from '../i18n';
 import type { TranslationKey } from '../i18n/translations';
-import { userFacingErrorMessage } from '../utils/ipcError';
+import { userFacingErrorMessage } from '@core/ipcError';
 import { closeTaskToast, finishTaskToast, notifyTask, type ToastType } from '../stores/toastStore';
 import { useAppStore } from '../stores/appStore';
 

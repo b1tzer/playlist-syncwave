@@ -1,8 +1,3 @@
-import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { createRequire } from 'node:module';
-import { createServer } from 'node:net';
 import type {
   PlatformPlaylist,
   PlatformSong,
@@ -16,7 +11,7 @@ import type {
   EncyclopediaTrack,
 } from '@core/models/encyclopedia';
 import type { SongDetailData } from '@core/models/songDetail';
-import { createLogger, logHttpError } from '@core/logging';
+import { logHttpError } from '@core/logging';
 import type { PlatformModule } from '../meta';
 import type { HttpHandler } from '../httpHandler';
 import {
@@ -37,8 +32,6 @@ import {
 } from '../json';
 import { normalizeReleaseDate } from '../releaseDate';
 import { attachSongUrl, songWebUrl } from '../songUrl';
-
-const log = createLogger({ module: 'platform.qqmusic' });
 
 /** QQ 音乐 mid 格式（纯字母数字）：图床拼接前校验，数字 id 不适用 */
 const MID_PATTERN = /^[0-9A-Za-z]{1,32}$/;
@@ -509,7 +502,12 @@ export class QqMusicAdapter extends BasePlatformAdapter {
       const rateLimited = status === 405;
       const retryable = rateLimited || status === undefined || status >= 500;
       this.log.warn('search.songs', '搜索请求失败', { keyword, status, retryable, message });
-      throw new SearchError(message, retryable, rateLimited);
+      // 限流源头友好化：message 直接可展示；非限流错误保持原始文案（技术细节由日志记录）
+      throw new SearchError(
+        rateLimited ? 'QQ音乐：操作太频繁，请稍后重试' : message,
+        retryable,
+        rateLimited,
+      );
     }
   }
 
@@ -609,41 +607,6 @@ export class QqMusicAdapter extends BasePlatformAdapter {
   }
 }
 
-/**
- * QQ 音乐登录态需要跨重启稳定：
- * - session 文件用 QQ_SESSION_SECRET 加密
- * - 设备身份（QIMEI 引导）保存在 QQ_AUTH_STATE_PATH
- * 全部放到 userData 目录。
- */
-function loadSessionSecret(userDataDir: string): string {
-  const file = join(userDataDir, 'qq-session-secret');
-  if (existsSync(file)) {
-    const existing = readFileSync(file, 'utf-8').trim();
-    if (existing.length >= 32) {
-      log.debug('qqmusic.session-secret', '复用已有会话密钥');
-      return existing;
-    }
-  }
-  const secret = randomBytes(32).toString('base64');
-  mkdirSync(userDataDir, { recursive: true });
-  writeFileSync(file, secret, 'utf-8');
-  log.info('qqmusic.session-secret', '生成新的会话密钥');
-  return secret;
-}
-
-/** 找一个空闲的本地端口，避免 3200 被占用时起不来 */
-function findFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const address = srv.address();
-      const port = typeof address === 'object' && address ? address.port : 3200;
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
 /** QQ 音乐平台插件模块 */
 const qqMusicModule: PlatformModule = {
   meta: {
@@ -658,33 +621,15 @@ const qqMusicModule: PlatformModule = {
     ],
   },
   createAdapter: async (ctx) => {
-    mkdirSync(ctx.userDataDir, { recursive: true });
-    const port = await findFreePort();
-    log.info('qqmusic.service', '选择本地服务端口', { port });
-
-    process.env['PORT'] = String(port);
-    process.env['QQ_SESSION_SECRET'] = loadSessionSecret(ctx.userDataDir);
-    process.env['QQ_AUTH_STATE_PATH'] = join(ctx.userDataDir, 'qq-device.json');
-    process.env['QQ_AUTH_SESSION_PATH'] = join(ctx.userDataDir, 'qq-session.json');
-
-    // 根模块加载副作用：启动 Koa 服务（MQTT 支持 qqmusic 通道）
-    createRequire(import.meta.url)('@yakult-green-tea/qq-music-api');
-
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const handler: HttpHandler = async (request) => {
-      const url = new URL(request.url);
-      const target = `${baseUrl}${url.pathname}${url.search}`;
-      const init: RequestInit = {
-        method: request.method,
-        headers: request.headers,
-      };
-      if (request.body && request.method !== 'GET' && request.method !== 'HEAD') {
-        init.body = await request.arrayBuffer();
-      }
-      return fetch(target, init);
-    };
-
-    log.info('qqmusic.service', '本地服务启动完成', { baseUrl });
+    // 第三方库（Node 模式启动内置 Koa 服务，含 MQTT）在独立 utilityProcess 子进程内运行：
+    // 主进程经 ctx.forkRequestHost 注入的转发 handler 调子进程（main/qqApiProcess → qqApiWorker），
+    // 端口选择/会话密钥/状态文件路径全部收敛在子进程内，不再污染主进程环境。
+    // 登录态跨重启稳定：session 文件用 QQ_SESSION_SECRET 加密（密钥在 userData/qq-session-secret）、
+    // 设备身份保存在 userData/qq-device.json、会话保存在 userData/qq-session.json（均子进程内读写）。
+    if (!ctx.forkRequestHost) {
+      throw new Error('QQ音乐：缺少请求转发宿主注入（forkRequestHost）');
+    }
+    const { handler } = await ctx.forkRequestHost();
     return new QqMusicAdapter(handler, {});
   },
 };

@@ -1,5 +1,6 @@
 import type { PlatformAdapter } from './base';
 import type { PlatformMeta } from '@core/models/platform';
+import type { HttpHandler } from './httpHandler';
 
 /**
  * 平台适配器构造上下文：由主进程注入。
@@ -8,6 +9,12 @@ import type { PlatformMeta } from '@core/models/platform';
 export interface AdapterContext {
   /** 应用数据目录（等价 app.getPath('userData')） */
   userDataDir: string;
+  /**
+   * 按需启动「请求转发宿主」（可选）：需要进程隔离第三方服务的平台使用
+   * （QQ音乐：第三方库须在独立 utilityProcess 内启动 Koa 服务）。
+   * 主进程注入实现；测试注入假 handler 或留空按需降级。
+   */
+  forkRequestHost?: () => Promise<{ handler: HttpHandler }>;
 }
 
 /**

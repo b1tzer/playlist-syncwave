@@ -22,6 +22,7 @@ import { registerSyncIpc } from './ipc/syncIpc';
 import { registerDataIpc } from './ipc/dataIpc';
 import { registerSettingsIpc } from './ipc/settingsIpc';
 import { registerEncyclopediaIpc } from './ipc/encyclopediaIpc';
+import { startQqApiHost } from './qqApiProcess';
 
 // 部分网络环境 IPv6 无路由（连接报 EHOSTUNREACH，IPv6 立即失败不会触发
 // 双栈回退），强制 DNS 解析优先返回 IPv4，避免平台接口请求优先尝试 IPv6 失败。
@@ -99,7 +100,14 @@ registerEncyclopediaIpc();
 // 应用就绪后注册全部平台插件模块并预热（失败只影响对应平台，不阻塞启动）。
 // 平台模块由 src/platforms/index.ts 自动收集，新增平台无需修改本文件。
 app.whenReady().then(() => {
-  const ctx: AdapterContext = { userDataDir: app.getPath('userData') };
+  const ctx: AdapterContext = {
+    userDataDir: app.getPath('userData'),
+    // QQ音乐：第三方库的 Koa 服务跑在独立 utilityProcess 子进程（崩溃隔离、环境变量不污染主进程）
+    forkRequestHost: async () => {
+      const host = startQqApiHost();
+      return { handler: host.handler };
+    },
+  };
   for (const mod of platformModules) {
     registerPlatform(mod, ctx);
   }
