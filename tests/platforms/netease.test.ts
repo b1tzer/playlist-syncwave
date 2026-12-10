@@ -383,3 +383,179 @@ describe('NeteaseAdapter — 映射契约', () => {
     expect(fn2).not.toHaveBeenCalled();
   });
 });
+
+describe('NeteaseAdapter — 服务端导入', () => {
+  const songs = [
+    { name: '晴天', artist: '周杰伦', album: 'Jay' },
+    { name: '稻香', artist: '周杰伦' },
+  ];
+  const tracks = [
+    { id: 101, name: '晴天', ar: [{ id: 1, name: '周杰伦' }], al: { name: 'Jay' } },
+    { id: 102, name: '稻香', ar: [{ id: 1, name: '周杰伦' }], al: { name: '稻香' } },
+  ];
+
+  /** 默认成功路径：建任务返回 taskId，首轮轮询即成功，回读返回两首歌 */
+  function importApi(overrides: Partial<NcmApi> = {}): NcmApi {
+    return makeApi({
+      playlist_import_name_task_create: async () => ({
+        body: { code: 200, data: { taskId: 'task-1' } },
+      }),
+      playlist_import_task_status: async () => ({
+        body: {
+          code: 200,
+          data: [
+            {
+              taskId: 'task-1',
+              status: 'SUCCESS',
+              playlistId: '987',
+              matchedCount: 2,
+              unmatchedCount: 0,
+            },
+          ],
+        },
+      }),
+      playlist_detail: async () => ({ body: { playlist: { tracks } } }),
+      ...overrides,
+    });
+  }
+
+  const fast = { pollIntervalMs: 5, timeoutMs: 1000 };
+
+  it('建任务参数映射：name/artist/album 原样进 local JSON，成功返回歌单 id 与回读歌曲', async () => {
+    const createFn = vi.fn(async () => ({
+      body: { code: 200, data: { taskId: 'task-1' } },
+    }));
+    const api = importApi({ playlist_import_name_task_create: createFn });
+    const result = await new NeteaseAdapter(api).importPlaylistFromMetadata(
+      'c',
+      '我的歌单',
+      songs,
+      fast,
+    );
+    expect(createFn).toHaveBeenCalledWith({
+      local: JSON.stringify([
+        { name: '晴天', artist: '周杰伦', album: 'Jay' },
+        { name: '稻香', artist: '周杰伦' },
+      ]),
+      cookie: 'c',
+    });
+    expect(result.playlistId).toBe('987');
+    expect(result.matchedCount).toBe(2);
+    expect(result.unmatchedCount).toBe(0);
+    expect(result.songs?.map((s) => s.id)).toEqual(['101', '102']);
+  });
+
+  it('建任务直接返回歌单 id：跳过轮询直接回读', async () => {
+    const statusFn = vi.fn(async () => ({ body: {} }));
+    const api = importApi({
+      playlist_import_name_task_create: async () => ({
+        body: { code: 200, data: { playlistId: '555' } },
+      }),
+      playlist_import_task_status: statusFn,
+    });
+    const result = await new NeteaseAdapter(api).importPlaylistFromMetadata(
+      'c',
+      '我的歌单',
+      songs,
+      fast,
+    );
+    expect(result.playlistId).toBe('555');
+    expect(statusFn).not.toHaveBeenCalled();
+    expect(result.songs).toHaveLength(2);
+  });
+
+  it('轮询成功：pending 两轮后终态成功', async () => {
+    let polls = 0;
+    const api = importApi({
+      playlist_import_task_status: async () => {
+        polls += 1;
+        if (polls < 3) {
+          return {
+            body: { code: 200, data: [{ taskId: 'task-1', status: 'PROCESSING' }] },
+          };
+        }
+        return {
+          body: {
+            code: 200,
+            data: [{ taskId: 'task-1', status: 'SUCCESS', playlistId: '987', matchedCount: 2 }],
+          },
+        };
+      },
+    });
+    const result = await new NeteaseAdapter(api).importPlaylistFromMetadata(
+      'c',
+      '我的歌单',
+      songs,
+      fast,
+    );
+    expect(polls).toBe(3);
+    expect(result.playlistId).toBe('987');
+  });
+
+  it('轮询超时：一直 pending 直到超时抛错', async () => {
+    const api = importApi({
+      playlist_import_task_status: async () => ({
+        body: { code: 200, data: [{ taskId: 'task-1', status: 'PROCESSING' }] },
+      }),
+    });
+    await expect(
+      new NeteaseAdapter(api).importPlaylistFromMetadata('c', '我的歌单', songs, {
+        pollIntervalMs: 5,
+        timeoutMs: 30,
+      }),
+    ).rejects.toThrow('超时');
+  });
+
+  it('任务失败：状态 FAILED 抛中文错误', async () => {
+    const api = importApi({
+      playlist_import_task_status: async () => ({
+        body: {
+          code: 200,
+          data: [{ taskId: 'task-1', status: 'FAILED', msg: '导入失败' }],
+        },
+      }),
+    });
+    await expect(
+      new NeteaseAdapter(api).importPlaylistFromMetadata('c', '我的歌单', songs, fast),
+    ).rejects.toThrow('服务端导入失败');
+  });
+
+  it('响应结构异常：建任务无 taskId 抛错', async () => {
+    const api = importApi({
+      playlist_import_name_task_create: async () => ({ body: { code: 200, data: {} } }),
+    });
+    await expect(
+      new NeteaseAdapter(api).importPlaylistFromMetadata('c', '我的歌单', songs, fast),
+    ).rejects.toThrow('未拿到导入任务');
+  });
+
+  it('响应结构异常：状态无法识别时继续轮询直至超时', async () => {
+    const api = importApi({
+      playlist_import_task_status: async () => ({
+        body: { code: 200, data: { somethingElse: true } },
+      }),
+    });
+    await expect(
+      new NeteaseAdapter(api).importPlaylistFromMetadata('c', '我的歌单', songs, {
+        pollIntervalMs: 5,
+        timeoutMs: 30,
+      }),
+    ).rejects.toThrow('超时');
+  });
+
+  it('回读失败不抛错：只返回歌单 id', async () => {
+    const api = importApi({
+      playlist_detail: async () => {
+        throw new Error('网络错误');
+      },
+    });
+    const result = await new NeteaseAdapter(api).importPlaylistFromMetadata(
+      'c',
+      '我的歌单',
+      songs,
+      fast,
+    );
+    expect(result.playlistId).toBe('987');
+    expect(result.songs).toBeUndefined();
+  }, 15000);
+});

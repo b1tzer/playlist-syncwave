@@ -44,6 +44,8 @@ export function registerSyncIpc(): void {
         reuseMatches?: Array<{ key: string; songId: string; matchedSong?: SyncMatchedResource }>;
         /** 来源本地歌单 id：同步建单成功后登记反向关联（本地列表点亮平台 logo） */
         sourceLocalPlaylistId?: string;
+        /** 优先尝试服务端导入（仅目标平台支持时生效）：失败自动回落本地匹配 */
+        serverImport?: boolean;
       },
     ) =>
       ipcLog.time(
@@ -70,6 +72,7 @@ export function registerSyncIpc(): void {
               batchSize: payload.batchSize,
               reuseMatches: payload.reuseMatches,
               sourceLocalPlaylistId: payload.sourceLocalPlaylistId,
+              serverImport: payload.serverImport,
               signal: control.signal,
               skipCheck: control.skipCheck,
               onStep: (item) => {

@@ -12,6 +12,7 @@ import type {
   EncyclopediaContent,
   EncyclopediaKind,
 } from '@core/models/encyclopedia';
+import type { ServerImportResult } from '@core/models/sync';
 import type { SongDetailData } from '@core/models/songDetail';
 import { createLogger, type Logger } from '@core/logging';
 
@@ -64,6 +65,17 @@ export interface PlatformAdapter {
 
   /** 从歌单移除歌曲 */
   removeSongsFromPlaylist(cookie: string, playlistId: string, songIds: string[]): Promise<void>;
+
+  /**
+   * 服务端导入歌单（可选）：平台服务端按元数据（歌名/歌手/专辑）直接建单匹配，
+   * 返回新歌单 ID 与匹配情况。未实现的平台保持 undefined，调用方据此判断能力。
+   * 上游任务为异步模型（建任务 → 轮询状态），实现方须自行处理轮询与超时。
+   */
+  importPlaylistFromMetadata?(
+    credential: string,
+    playlistName: string,
+    songs: Array<{ name: string; artist?: string; album?: string }>,
+  ): Promise<ServerImportResult>;
 
   /**
    * OAuth 回调式网页登录准备（可选）：平台生成 PKCE 参数等一次性登录材料，

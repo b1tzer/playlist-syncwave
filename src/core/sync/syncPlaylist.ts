@@ -789,6 +789,194 @@ export function playlistConflictReport(
 }
 
 /**
+ * 服务端导入对账：把服务端已落入歌单的歌曲与输入清单逐首比对。
+ * 纯函数：标题归一化相等且歌手缺失或一致才算命中；每首平台歌曲只消费一次，
+ * 避免同一首歌被重复计入。未命中者记 no-match，明细如实呈现。
+ */
+export function reconcileServerImport(
+  queries: MatchQuery[],
+  songs: PlatformSong[],
+): { items: SyncItemResult[]; failed: SyncFailedItem[] } {
+  const remaining = [...songs];
+  const items: SyncItemResult[] = [];
+  const failed: SyncFailedItem[] = [];
+  queries.forEach((query, index) => {
+    const hitIdx = remaining.findIndex((song) => {
+      if (normalize(song.title) !== normalize(query.title)) return false;
+      const songArtist = normalize(song.artist ?? '');
+      const queryArtist = normalize(query.artist ?? '');
+      if (songArtist === '' || queryArtist === '') return true;
+      return songArtist === queryArtist || songArtist.includes(queryArtist) || queryArtist.includes(songArtist);
+    });
+    if (hitIdx === -1) {
+      const fail: SyncFailedItem = {
+        query,
+        reason: 'no-match',
+        message: `服务端未匹配：${query.title}${query.artist ? ` - ${query.artist}` : ''}`,
+      };
+      failed.push(fail);
+      items.push({ index, query, status: 'failed', reason: 'no-match', message: fail.message });
+      return;
+    }
+    const [song] = remaining.splice(hitIdx, 1) as [PlatformSong];
+    items.push({
+      index,
+      query,
+      status: 'matched',
+      songId: song.id,
+      matchedSong: { title: song.title, artist: song.artist, album: song.album },
+    });
+  });
+  return { items, failed };
+}
+
+/**
+ * 服务端导入执行：调目标平台 serverImport 建单匹配，再对账落库。
+ * - 有歌单歌曲清单时逐首对账（优先服务端返回的清单，缺失时拉取目标歌单）；
+ * - 无清单时按数量口径报告：数量缺失则按全部成功计（歌单已在平台侧建成，
+ *   明细标注「未返回逐首明细」，以平台歌单为准），绝不编造分首归属。
+ * 任何一步失败都抛错，由 syncWithOptionalServerImport 回落本地链路；
+ * 但服务端一旦返回歌单 id 即视为已建单，失败只发生在建单之前。
+ */
+export async function runServerImport(
+  queries: MatchQuery[],
+  playlistName: string,
+  target: SyncTarget,
+  options: SyncOptions = {},
+): Promise<SyncReport> {
+  const finalName = (playlistName ?? '').trim() || '未命名歌单';
+  if (!target.serverImport) throw new Error('目标平台不支持服务端导入');
+  const result = await target.serverImport(finalName, queries);
+  const playlistId = result.playlistId;
+  log.info('server-import.created', '服务端导入已建单', {
+    playlistName: finalName,
+    playlistId,
+    matchedCount: result.matchedCount,
+    unmatchedCount: result.unmatchedCount,
+  });
+  options.onCheckpoint?.({ stage: 'created', playlistId, added: 0 });
+
+  // 对账：服务端返回的清单优先；缺失时拉取目标歌单（最多 3 次，服务端可能有延迟）
+  let songs = result.songs;
+  if (!songs && target.listPlaylistSongs) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        songs = await target.listPlaylistSongs(playlistId);
+        break;
+      } catch (e) {
+        log.warn('server-import.read-back-failed', '服务端导入后拉取歌单失败', {
+          playlistId,
+          attempt: attempt + 1,
+          message: errorMessage(e),
+        });
+        if (attempt < 2) await sleep(1000);
+      }
+      if (options.signal?.aborted) {
+        throw new SyncAbortedError({
+          items: [],
+          failed: [],
+          total: queries.length,
+          matched: 0,
+          added: 0,
+          playlistId,
+        });
+      }
+    }
+  }
+
+  let items: SyncItemResult[];
+  let failed: SyncFailedItem[];
+  if (songs) {
+    const reconciled = reconcileServerImport(queries, songs);
+    items = reconciled.items;
+    failed = reconciled.failed;
+    const reconciledMatched = items.filter((it) => it.status === 'matched').length;
+    if (result.matchedCount !== undefined && reconciledMatched !== result.matchedCount) {
+      log.warn('server-import.count-mismatch', '服务端导入对账数量与上游计数不一致，以歌单实际内容为准', {
+        playlistId,
+        reconciledMatched,
+        reportedMatched: result.matchedCount,
+      });
+    }
+  } else {
+    // 无逐首清单：按全部成功计（歌单已建成），明细标注未确认
+    items = queries.map((query, index) => ({
+      index,
+      query,
+      status: 'matched' as const,
+      message: '服务端导入完成（未返回逐首明细，以平台歌单为准）',
+    }));
+    failed = [];
+    log.warn('server-import.no-detail', '服务端导入未返回逐首明细，按全部成功计', {
+      playlistId,
+      total: queries.length,
+      matchedCount: result.matchedCount,
+    });
+  }
+
+  // 自动匹配结果写入映射缓存（下次可命中），与本地链路一致
+  for (const item of items) {
+    if (item.status === 'matched' && typeof item.songId === 'string' && item.songId !== '') {
+      target.saveMapping?.(item.query, item.songId);
+    }
+    options.onStep?.(item);
+  }
+  const added = items.filter((it) => it.status === 'matched').length;
+  options.onProgress?.(1, 'adding');
+  options.onCheckpoint?.({ stage: 'adding', playlistId, added });
+
+  log.info('server-import.complete', '服务端导入完成', {
+    playlistName: finalName,
+    playlistId,
+    total: queries.length,
+    added,
+    failed: failed.length,
+  });
+
+  return {
+    status: 'done',
+    playlistName: finalName,
+    playlistId,
+    total: queries.length,
+    matched: added,
+    added,
+    failed,
+    skippedExisting: 0,
+    choices: [],
+    items,
+    serverImport: 'server',
+  };
+}
+
+/**
+ * 服务端导入优先编排：开启且目标支持时先走服务端导入，
+ * 失败（超时/任务失败/响应无法识别）自动回落 fallback 本地搜索匹配链路，
+ * 回落原因记入报告供界面提示；用户停止直接上抛，不回落。
+ * 未开启或目标不支持时直接走 fallback，报告不带标记，行为与原来完全一致。
+ */
+export async function syncWithOptionalServerImport(
+  queries: MatchQuery[],
+  playlistName: string,
+  target: SyncTarget,
+  options: SyncOptions,
+  fallback: () => Promise<SyncReport>,
+): Promise<SyncReport> {
+  if (!options.serverImport || !target.serverImport) return fallback();
+  try {
+    return await runServerImport(queries, playlistName, target, options);
+  } catch (e) {
+    if (e instanceof SyncAbortedError) throw e;
+    const message = errorMessage(e);
+    log.warn('server-import.fallback', '服务端导入失败，回落本地搜索匹配', {
+      playlistName,
+      message,
+    });
+    const report = await fallback();
+    return { ...report, serverImport: 'fallback', serverImportError: message };
+  }
+}
+
+/**
  * 单向同步入口：先建歌单，再搜索匹配写入。
  * - 建单失败直接失败（不会出现「说失败但歌单已存在」的假失败）；
  * - 全部未匹配也保留空歌单，任务按「歌单已建」计成功，明细如实呈现失败数。

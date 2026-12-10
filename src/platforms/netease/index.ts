@@ -11,7 +11,11 @@ import type {
   EncyclopediaTrack,
 } from '@core/models/encyclopedia';
 import type { SongDetailData } from '@core/models/songDetail';
-import { SearchError } from '@core/models/sync';
+import {
+  SearchError,
+  SyncAbortedError,
+  type ServerImportResult,
+} from '@core/models/sync';
 import type { PlatformModule } from '../meta';
 import {
   BasePlatformAdapter,
@@ -425,6 +429,149 @@ export class NeteaseAdapter extends BasePlatformAdapter {
     await this.updateTracks(cookie, playlistId, 'del', songIds, '移除歌曲');
   }
 
+  // --- 服务端导入（网易云官方导入接口：元数据建任务 → 轮询状态）---
+
+  /**
+   * 服务端导入：歌单元数据直投网易云服务端匹配建单，绕过本地逐首搜索与 405 风控。
+   * 异步任务模型：建任务拿 taskId → 轮询状态（默认 2s 间隔、120s 超时）→ 成功后回读歌单歌曲。
+   * 上游任务状态响应结构未完全实测：解析全部防御性进行——未知字段不 crash，
+   * 无法识别的状态继续轮询直至超时；超时/失败时抛中文错误，调用方回落本地匹配。
+   * 建任务成功但回读失败时不抛错（歌单已建成），只返回 playlistId 与可解析的数量。
+   */
+  async importPlaylistFromMetadata(
+    cookie: string,
+    playlistName: string,
+    songs: Array<{ name: string; artist?: string; album?: string }>,
+    options: {
+      pollIntervalMs?: number;
+      timeoutMs?: number;
+      shouldAbort?: () => boolean;
+    } = {},
+  ): Promise<ServerImportResult> {
+    const pollIntervalMs = options.pollIntervalMs ?? 2000;
+    const timeoutMs = options.timeoutMs ?? 120_000;
+    const startedAt = Date.now();
+    const createRes = asObject(
+      await this.callNcm(this.api.playlist_import_name_task_create!, {
+        local: JSON.stringify(
+          songs.map((s) => ({
+            name: s.name,
+            ...(s.artist !== undefined ? { artist: s.artist } : {}),
+            ...(s.album !== undefined ? { album: s.album } : {}),
+          })),
+        ),
+        cookie,
+      }),
+    );
+    const createBody = asObject(createRes.body);
+    // 建任务响应可能直接带新建歌单 id（同步完成）：直接走回读，不再轮询
+    const directPlaylistId = extractImportPlaylistId(createBody);
+    const taskId = extractImportTaskId(createBody);
+    if (directPlaylistId !== undefined) {
+      this.log.info('import.task-done', '服务端导入建任务直接返回歌单 id', {
+        playlistName,
+        playlistId: directPlaylistId,
+        count: songs.length,
+      });
+      return {
+        playlistId: directPlaylistId,
+        songs: await this.readBackImportedSongs(cookie, directPlaylistId),
+      };
+    }
+    if (!taskId) {
+      this.log.warn('import.create-no-task', '服务端导入建任务未返回 taskId', {
+        playlistName,
+        count: songs.length,
+      });
+      throw new Error(
+        '网易云：服务端导入失败（未拿到导入任务 id），请重试或关闭服务端导入走本地匹配',
+      );
+    }
+    this.log.info('import.task-created', '服务端导入任务已创建', {
+      playlistName,
+      taskId,
+      count: songs.length,
+    });
+
+    // 轮询任务状态直至终态或超时
+    for (;;) {
+      if (options.shouldAbort?.()) {
+        throw new SyncAbortedError({
+          items: [],
+          failed: [],
+          total: songs.length,
+          matched: 0,
+          added: 0,
+        });
+      }
+      const statusRes = asObject(
+        await this.callNcm(this.api.playlist_import_task_status!, { id: taskId, cookie }),
+      );
+      const parsed = parseImportTaskStatus(asObject(statusRes.body), taskId);
+      if (parsed.outcome === 'success') {
+        const playlistId = parsed.playlistId;
+        if (!playlistId) {
+          throw new Error(
+            '网易云：服务端导入已完成，但未返回新建歌单 id，请在网易云客户端核对后重试',
+          );
+        }
+        this.log.info('import.task-done', '服务端导入任务完成', {
+          playlistName,
+          playlistId,
+          matchedCount: parsed.matchedCount,
+          unmatchedCount: parsed.unmatchedCount,
+        });
+        const imported = await this.readBackImportedSongs(cookie, playlistId);
+        return {
+          playlistId,
+          ...(parsed.matchedCount !== undefined ? { matchedCount: parsed.matchedCount } : {}),
+          ...(parsed.unmatchedCount !== undefined
+            ? { unmatchedCount: parsed.unmatchedCount }
+            : {}),
+          ...(imported !== undefined ? { songs: imported } : {}),
+        };
+      }
+      if (parsed.outcome === 'failed') {
+        throw new Error(
+          `网易云：服务端导入失败${parsed.message ? `（${parsed.message}）` : ''}，请重试或关闭服务端导入走本地匹配`,
+        );
+      }
+      // 未终态：继续轮询；超时按失败处理，调用方回落本地匹配
+      if (Date.now() - startedAt >= timeoutMs) {
+        this.log.warn('import.task-timeout', '服务端导入轮询超时', {
+          playlistName,
+          taskId,
+          timeoutMs,
+        });
+        throw new Error(
+          `网易云：服务端导入超时（${Math.round(timeoutMs / 1000)}s 未完成），请重试或关闭服务端导入走本地匹配`,
+        );
+      }
+      this.log.debug('import.task-polling', '服务端导入任务进行中', { taskId });
+      await sleep(pollIntervalMs);
+    }
+  }
+
+  /** 服务端导入成功后回读歌单歌曲（供调用方逐首对账）：读不到返回 undefined，不抛错 */
+  private async readBackImportedSongs(
+    cookie: string,
+    playlistId: string,
+  ): Promise<PlatformSong[] | undefined> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await this.fetchPlaylistSongs(cookie, playlistId);
+      } catch (e) {
+        this.log.warn('import.read-back-failed', '服务端导入后回读歌单失败', {
+          playlistId,
+          attempt: attempt + 1,
+          message: e instanceof Error ? e.message : String(e),
+        });
+        if (attempt < 2) await sleep(2000);
+      }
+    }
+    return undefined;
+  }
+
   /** 批量增删歌曲共用接口（新版批量操作，老接口易被风控） */
   private async updateTracks(
     cookie: string,
@@ -447,6 +594,144 @@ export class NeteaseAdapter extends BasePlatformAdapter {
       pickString(asObject(res.body).message, asObject(res.body).msg) ?? '',
     );
   }
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** 响应体中取首个指定键的非空字符串/数字值 */
+function pickFieldValue(obj: JsonObject, keys: string[]): unknown {
+  for (const key of keys) {
+    const value = obj[key];
+    if (typeof value === 'string' && value.length > 0) return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+/** 导入响应可能嵌套的层级：body / body.data / body.result / body.data.result */
+function nestedBodies(body: JsonObject): JsonObject[] {
+  const data = asObject(body.data);
+  return [body, data, asObject(body.result), asObject(data.result)];
+}
+
+/** 导入建任务响应中找 taskId：taskId/taskID/taskid/id 均可（建任务产物即任务） */
+function extractImportTaskId(body: JsonObject): string | undefined {
+  for (const obj of nestedBodies(body)) {
+    const value = pickFieldValue(obj, ['taskId', 'taskID', 'taskid', 'id']);
+    if (value !== undefined) return String(value);
+  }
+  return undefined;
+}
+
+/**
+ * 响应体中找新建歌单 id：只认 playlistId 系键名，绝不把通用 id 当歌单 id
+ *（建任务响应里的 id 是任务 id，误认会导致回读一个不存在的歌单）。
+ */
+function extractImportPlaylistId(body: JsonObject): string | undefined {
+  for (const obj of nestedBodies(body)) {
+    const value = pickFieldValue(obj, ['playlistId', 'playlist_id', 'playlistID']);
+    if (value !== undefined) return String(value);
+  }
+  return undefined;
+}
+
+/** 任务对象里找歌单 id：通用 id 只有与 taskId 不同时才可能是歌单 id */
+function extractTaskObjectPlaylistId(task: JsonObject, taskId: string): string | undefined {
+  const id = pickFieldValue(task, ['id']);
+  if (id !== undefined && String(id) !== taskId) return String(id);
+  return undefined;
+}
+
+/** 响应体中找数值型计数字段（布尔值不算数） */
+function pickImportCount(obj: JsonObject, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = obj[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+/** 任务状态响应中找任务对象：data 可能是对象或数组，result 也可能包一层 */
+function findImportTaskObject(body: JsonObject): JsonObject | undefined {
+  const dataArray = asArray(body.data);
+  const data = asObject(body.data);
+  const candidates: unknown[] = [
+    ...dataArray,
+    data,
+    asObject(body.result),
+    asObject(data.result),
+    body,
+  ];
+  const keys = [
+    'status',
+    'state',
+    'taskStatus',
+    'finished',
+    'playlistId',
+    'playlist_id',
+    'success',
+  ];
+  for (const candidate of candidates) {
+    const obj = asObject(candidate);
+    if (keys.some((k) => obj[k] !== undefined)) return obj;
+  }
+  return undefined;
+}
+
+interface ParsedImportStatus {
+  outcome: 'success' | 'failed' | 'pending';
+  playlistId?: string;
+  matchedCount?: number;
+  unmatchedCount?: number;
+  message?: string;
+}
+
+/**
+ * 导入任务状态防御性解析：上游结构未实测，只认明确的终态信号——
+ * 成功：成功类状态词 / finished=true / 已出现新建歌单 id；
+ * 失败：失败类状态词 / success=false；其余一律 pending，继续轮询。
+ * 数量只取数值型字段，解析不到就不返回，调用方不得编造。
+ */
+function parseImportTaskStatus(body: JsonObject, taskId: string): ParsedImportStatus {
+  const task = findImportTaskObject(body) ?? body;
+  const statusValue = pickFieldValue(task, ['status', 'state', 'taskStatus']);
+  const status = typeof statusValue === 'string' ? statusValue.toUpperCase() : undefined;
+  const message = pickString(task.msg, task.message, task.info);
+  const matchedCount = pickImportCount(task, [
+    'matchedCount',
+    'matched',
+    'successCount',
+    'success',
+    'matchCount',
+    'succCount',
+    'matchedNum',
+  ]);
+  const unmatchedCount = pickImportCount(task, [
+    'unmatchedCount',
+    'unmatched',
+    'failCount',
+    'failed',
+    'failedCount',
+    'missCount',
+    'missed',
+    'missedNum',
+  ]);
+  const playlistId =
+    extractImportPlaylistId(task) ?? extractTaskObjectPlaylistId(task, taskId);
+  if (status === 'FAILED' || status === 'FAIL' || status === 'ERROR' || task.success === false) {
+    return { outcome: 'failed', message };
+  }
+  if (
+    status === 'SUCCESS' ||
+    status === 'FINISHED' ||
+    status === 'COMPLETED' ||
+    status === 'DONE' ||
+    task.finished === true ||
+    playlistId !== undefined
+  ) {
+    return { outcome: 'success', playlistId, matchedCount, unmatchedCount, message };
+  }
+  return { outcome: 'pending', message };
 }
 
 /** 写操作响应校验：code 非 200 抛出带原因的平台错误 */

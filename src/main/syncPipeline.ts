@@ -7,6 +7,7 @@ import {
   playlistConflictReport,
   resumeSync,
   suggestNewPlaylistName,
+  syncWithOptionalServerImport,
 } from '@core/sync/syncPlaylist';
 import { normalize } from '@core/matcher/matchSong';
 import { errorMessage } from '@core/logging';
@@ -236,6 +237,11 @@ export interface RunSyncPipelineArgs {
   reuseMatches?: Array<{ key: string; songId: string; matchedSong?: SyncMatchedResource }>;
   /** 来源本地歌单 id：目标平台建单成功后登记反向关联（本地列表点亮平台 logo） */
   sourceLocalPlaylistId?: string;
+  /**
+   * 优先尝试服务端导入（仅目标平台支持时生效，如网易云）：
+   * 开启后先走服务端建单匹配，失败自动回落本地搜索匹配链路。
+   */
+  serverImport?: boolean;
   /** 中断恢复：已创建的目标歌单，跳过匹配阶段直接续写剩余批次 */
   resumePlaylistId?: string;
   resumeAdded?: number;
@@ -277,6 +283,7 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
     batchSize,
     reuseMatches,
     sourceLocalPlaylistId,
+    serverImport,
     resumePlaylistId,
     resumeAdded,
     resumeDetail,
@@ -300,6 +307,17 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
     supportsIsrcSearch: platform === 'spotify',
     searchSongs: (keyword, limit) =>
       withTimeout(adapter.searchSongs(credential, keyword, limit), SEARCH_TIMEOUT_MS),
+    // 服务端导入（可选能力）：仅实现该方法的平台提供（如网易云），其余平台不置，
+    // 引擎走现有本地搜索匹配链路；服务端导入后逐首对账用歌单歌曲拉取。
+    serverImport: adapter.importPlaylistFromMetadata
+      ? (name, queries) =>
+          adapter.importPlaylistFromMetadata!(
+            credential,
+            name,
+            queries.map((q) => ({ name: q.title, artist: q.artist, album: q.album })),
+          )
+      : undefined,
+    listPlaylistSongs: (playlistId) => adapter.getPlaylistSongs(credential, playlistId),
     createPlaylist: (name) =>
       withTimeout(adapter.createPlaylist(credential, name), MUTATION_TIMEOUT_MS),
     addSongs: (playlistId, songIds) =>
@@ -365,6 +383,7 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
   const engineOptions = {
     batchSize,
     ...syncTuning(),
+    serverImport,
     signal,
     skipCheck,
     onStep,
@@ -599,26 +618,34 @@ async function createThenSync(
     }
   }
 
-  const playlistId = await target.createPlaylist(finalName);
-  log.info('pipeline.playlist-created', '目标歌单已创建', {
-    playlistName: finalName,
-    playlistId,
-  });
-  options.onCheckpoint?.({ stage: 'created', playlistId, added: 0 });
-
-  const plan = await planSync(queries, target, options);
-  if (plan.choices.length > 0) {
-    log.info('pipeline.choice-needed', '同步需要用户确认', {
+  // 本地链路（兜底）：建单 → 逐首搜索匹配 → 写入；服务端导入失败时自动回落至此。
+  // 同名冲突已在前置检查中处理：服务端导入只走全新创建路径，不触碰已有歌单。
+  const localFlow = async (): Promise<SyncReport> => {
+    const playlistId = await target.createPlaylist(finalName);
+    log.info('pipeline.playlist-created', '目标歌单已创建', {
       playlistName: finalName,
-      total: plan.total,
-      matched: plan.matched.length,
-      choices: plan.choices.length,
-      failed: plan.failed.length,
+      playlistId,
     });
-    onChoiceNeeded(plan, finalName, target, batchSize, playlistId);
-    return choiceNeededReport(finalName, plan, playlistId);
-  }
-  return executeSync(plan, [], finalName, target, { ...options, existingPlaylistId: playlistId });
+    options.onCheckpoint?.({ stage: 'created', playlistId, added: 0 });
+
+    const plan = await planSync(queries, target, options);
+    if (plan.choices.length > 0) {
+      log.info('pipeline.choice-needed', '同步需要用户确认', {
+        playlistName: finalName,
+        total: plan.total,
+        matched: plan.matched.length,
+        choices: plan.choices.length,
+        failed: plan.failed.length,
+      });
+      onChoiceNeeded(plan, finalName, target, batchSize, playlistId);
+      return choiceNeededReport(finalName, plan, playlistId);
+    }
+    return executeSync(plan, [], finalName, target, { ...options, existingPlaylistId: playlistId });
+  };
+
+  // 服务端导入优先：开启且目标支持时先走服务端建单匹配，失败回落本地链路；
+  // 未开启或目标不支持时直接走本地链路，行为与原来完全一致。
+  return syncWithOptionalServerImport(queries, finalName, target, options, localFlow);
 }
 
 /**

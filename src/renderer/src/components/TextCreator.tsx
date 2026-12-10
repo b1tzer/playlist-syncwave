@@ -22,6 +22,7 @@ const log = createRendererLogger('renderer.text-creator');
  */
 const STORAGE_LINES = 'textCreator.lines';
 const STORAGE_DRAFT = 'textCreator.draft';
+const STORAGE_SERVER_IMPORT = 'textCreator.serverImport';
 
 export default function TextCreator() {
   const { t, formatDate } = useI18n();
@@ -41,6 +42,12 @@ export default function TextCreator() {
   const [playlistName, setPlaylistName] = useState('');
   const [target, setTarget] = useState('');
   const [savingLocal, setSavingLocal] = useState(false);
+  /**
+   * 服务端导入开关（仅网易云目标时显示）：默认关闭，现有行为不变；
+   * 开启后文本建单先走网易云服务端匹配建单，失败自动回落本地搜索匹配。
+   * 偏好经主进程 settings 持久化，与草稿同一通道。
+   */
+  const [serverImportEnabled, setServerImportEnabled] = useState(false);
 
   const { run, running, progress, report, reset: resetResult } = useSyncRunner();
 
@@ -49,6 +56,7 @@ export default function TextCreator() {
     let cancelled = false;
     const linesP = window.electronAPI.settings.get(STORAGE_LINES, '');
     const draftP = window.electronAPI.settings.get(STORAGE_DRAFT, '');
+    const serverImportP = window.electronAPI.settings.get(STORAGE_SERVER_IMPORT, '');
     linesP
       .then((v) => {
         if (cancelled || typeof v !== 'string') return;
@@ -70,8 +78,14 @@ export default function TextCreator() {
         if (typeof v === 'string') setDraft(v);
       })
       .catch(() => {});
-    // 两条读取完成后才允许写回（避免初始空态覆盖已存草稿）；失败也放行，内存态照常工作
-    void Promise.allSettled([linesP, draftP]).then(() => {
+    serverImportP
+      .then((v) => {
+        if (cancelled) return;
+        if (v === '1') setServerImportEnabled(true);
+      })
+      .catch(() => {});
+    // 三条读取完成后才允许写回（避免初始空态覆盖已存草稿）；失败也放行，内存态照常工作
+    void Promise.allSettled([linesP, draftP, serverImportP]).then(() => {
       restoredRef.current = true;
     });
     return () => {
@@ -89,6 +103,14 @@ export default function TextCreator() {
     if (!restoredRef.current) return;
     window.electronAPI.settings.set(STORAGE_DRAFT, draft).catch(() => {});
   }, [draft]);
+
+  // 服务端导入开关持久化：恢复完成后变化即写回（fire-and-forget，失败静默）
+  useEffect(() => {
+    if (!restoredRef.current) return;
+    window.electronAPI.settings
+      .set(STORAGE_SERVER_IMPORT, serverImportEnabled ? '1' : '0')
+      .catch(() => {});
+  }, [serverImportEnabled]);
 
   // 输入即解析：行集合为唯一数据源，逐行转换为标签
   const result = useMemo(() => parseText(lines.join('\n')), [lines]);
@@ -225,6 +247,8 @@ export default function TextCreator() {
       queries,
       name,
       source: 'text-import',
+      // 仅网易云支持服务端导入：开关开启时先走服务端匹配建单，失败自动回落本地匹配
+      serverImport: target === 'netease' && serverImportEnabled,
     });
   };
 
@@ -489,6 +513,22 @@ export default function TextCreator() {
               </span>
               {t('textCreator.saveLocal')}
             </button>
+            {target === 'netease' && (
+              <button
+                onClick={() => setServerImportEnabled((v) => !v)}
+                disabled={running}
+                title={t('textCreator.serverImportHint')}
+                aria-pressed={serverImportEnabled}
+                className={
+                  serverImportEnabled
+                    ? 'flex shrink-0 items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 py-1.5 font-label-md text-label-md text-primary transition-colors hover:bg-primary/20 disabled:opacity-40'
+                    : 'flex shrink-0 items-center gap-1.5 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-primary disabled:opacity-40'
+                }
+              >
+                <span className="material-symbols-outlined text-sm">cloud_upload</span>
+                {t('textCreator.serverImport')}
+              </button>
+            )}
             {!loggedIn && (
               <span className="flex min-w-0 items-center gap-1 truncate font-label-sm text-label-sm text-on-surface-variant">
                 <span className="material-symbols-outlined text-sm">switch_account</span>
@@ -546,6 +586,14 @@ export default function TextCreator() {
               <span className="font-medium text-tertiary">{t('textCreator.noPlaylist')}</span>
               {t('textCreator.noPlaylistDetail')}
             </p>
+          )}
+          {report.serverImport === 'fallback' && report.serverImportError && (
+            <p className="text-tertiary">
+              {t('textCreator.serverImportFallback', { reason: report.serverImportError })}
+            </p>
+          )}
+          {report.serverImport === 'server' && (
+            <p className="text-on-surface-variant">{t('textCreator.serverImportDone')}</p>
           )}
           {report.failed.length > 0 && (
             <ul className="max-h-24 space-y-1 overflow-y-auto text-error">

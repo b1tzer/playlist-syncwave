@@ -30,6 +30,8 @@ interface RunSyncArgs {
   sourceLocalPlaylistId?: string;
   /** 重新执行时复用上次已匹配结果（dupKey -> songId），命中后跳过搜索 */
   reuseMatches?: Array<{ key: string; songId: string; matchedSong?: SyncMatchedResource }>;
+  /** 优先尝试服务端导入（仅目标平台支持时生效）：失败自动回落本地匹配 */
+  serverImport?: boolean;
 }
 
 /**
@@ -60,6 +62,7 @@ export function useSyncRunner() {
       source,
       sourceLocalPlaylistId,
       reuseMatches,
+      serverImport,
     }: RunSyncArgs) => {
       const store = useAppStore.getState();
       gateRef.current.enter();
@@ -111,6 +114,7 @@ export function useSyncRunner() {
             autoNameDate,
             reuseMatches,
             sourceLocalPlaylistId,
+            serverImport,
           },
         );
         const finalDetail = rep.items ?? [...detailRef];

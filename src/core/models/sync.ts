@@ -10,6 +10,22 @@ export interface MappingHit {
   resource?: SyncMatchedResource;
 }
 
+/**
+ * 服务端导入结果：平台服务端按元数据直接建单匹配的产物。
+ * matchedCount/unmatchedCount 与 songs 均为尽力而为——上游响应结构未完全实测，
+ * 能解析到的才返回，解析不到时只返回 playlistId，调用方不得编造数字。
+ */
+export interface ServerImportResult {
+  /** 服务端新建的歌单 ID */
+  playlistId: string;
+  /** 服务端匹配成功的歌曲数（可解析时才有） */
+  matchedCount?: number;
+  /** 服务端未匹配的歌曲数（可解析时才有） */
+  unmatchedCount?: number;
+  /** 服务端导入后实际落入歌单的歌曲（用于逐首对账；缺失时按数量口径报告） */
+  songs?: PlatformSong[];
+}
+
 /** 同步引擎依赖的目标平台能力（core 内定义，主进程用 adapter 包装注入） */
 export interface SyncTarget {
   /** 搜索候选歌曲 */
@@ -20,6 +36,14 @@ export interface SyncTarget {
    * 无命中回落到现有标题+歌手流程；不置则行为与原来完全一致。
    */
   supportsIsrcSearch?: boolean;
+  /**
+   * 服务端导入（可选）：平台服务端按元数据直接建单匹配，返回新歌单 id。
+   * 未提供时引擎走现有本地搜索匹配链路；提供时由调用方决定是否优先尝试，
+   * 失败则回落本地链路（见 syncWithOptionalServerImport）。
+   */
+  serverImport?(playlistName: string, queries: MatchQuery[]): Promise<ServerImportResult>;
+  /** 拉取目标歌单内的歌曲（可选）：服务端导入后逐首对账用；未提供则按数量口径报告 */
+  listPlaylistSongs?(playlistId: string): Promise<PlatformSong[]>;
   /** 创建歌单，返回新歌单 ID */
   createPlaylist(name: string): Promise<string>;
   /** 批量添加歌曲 */
@@ -139,6 +163,14 @@ export interface SyncReport {
   items: SyncItemResult[];
   /** 第一首歌曲的匹配结果风格（用于自动命名歌单） */
   firstGenre?: string;
+  /**
+   * 服务端导入路径标记：'server' 本次走服务端导入完成；
+   * 'fallback' 服务端导入失败后已回落本地搜索匹配链路（原因见 serverImportError）。
+   * 未设置表示本次未尝试服务端导入。
+   */
+  serverImport?: 'server' | 'fallback';
+  /** 回落原因：服务端导入失败时的错误信息（仅 serverImport='fallback' 时存在） */
+  serverImportError?: string;
 }
 
 /** 同步执行检查点：供主进程定期持久化，中断后恢复执行所需的最小状态 */
@@ -174,6 +206,12 @@ export interface SyncOptions {
   onStep?: (item: SyncItemResult) => void;
   /** 检查点回调：阶段切换与批次写入后触发，主进程据此定期保存状态 */
   onCheckpoint?: (checkpoint: SyncCheckpoint) => void;
+  /**
+   * 优先尝试服务端导入（需 target 提供 serverImport 能力）：
+   * 置 true 时先走服务端建单匹配，失败自动回落本地搜索匹配链路；
+   * 不置或目标不支持时行为与原来完全一致。
+   */
+  serverImport?: boolean;
   /** 复用调用方已创建的目标歌单：执行阶段跳过建单（先建单再匹配流程专用） */
   existingPlaylistId?: string;
   /** 目标歌单已有歌曲 id 集合：增量更新时命中者标记 existed 跳过写入（只写新增） */

@@ -140,7 +140,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 | 缓存常量 | 列表 TTL 10min / 歌曲 TTL 30min / 令牌桶 3 个、10s 补 1 | `src/core/cachePolicy.ts:18-37` |
 | 同步调优 | 默认 0.6 / 2 / 500ms；预设 0.45 / 0.6 / 0.75 | `src/core/sync/tuning.ts:17-40` |
 | 更新源 | GitHub Releases（唯一源） | `electron-builder.yml:26-32`、`src/main/updater.ts:14-15` |
-| 测试数 | 754（+26 项 live 真实网络验证，需 `LIVE_VERIFY=1`：百科 9 / Spotify 9 / 咪咕 8） | `npm run test` 输出 |
+| 测试数 | 775（+26 项 live 真实网络验证，需 `LIVE_VERIFY=1`：百科 9 / Spotify 9 / 咪咕 8） | `npm run test` 输出 |
 
 **构建**：本地未执行 `electron-builder` 打包；tag 推送后由发布工作流在 CI 完成三平台未签名构建、更新元数据生成与 draft release（见第 8 节，尚未执行）。
 
@@ -288,12 +288,12 @@ LIVE_VERIFY=1 npx vitest run tests/live/miguLive.test.ts
 
 1. ✅ **应用图标外围白底**（已解决 2026-11-29）：`scripts/generate-icns.sh` 主渲染路径改为 Chrome/Edge headless（`--default-background-color=00000000`，Blink 完整支持 SVG `<filter>` 且保留透明通道），`qlmanage` 降为带警告的末位后备；已重新导出 `build/icon.png`（hasAlpha: yes）、`build/icon.icns` 与 `build/icons/` 十规格 PNG。Dock 白环效果待真机安装复核。
 2. ✅ **账号页红绿灯语义**（已解决 2026-11-29）：主进程新增 `platform:has-credential` IPC（只查凭证有无、不校验有效性），`LoginSection` 渲染三态——绿（已授权）/ 红（曾登录但凭证失效）/ 灰（从未登录或查询中），新文案 `login.expiredStatus`（中英）。
-3. **调研：平台自带「文本导入 / 外部歌单导入」接口**（2026-11-28 已调研，结论如下，未实施）：
-   - **网易云 ✅ 本地库已内置，最有复用价值**：`NeteaseCloudMusicApi@4.34.1` 自带 `playlist_import_name_task_create`（`/api/playlist/import/name/task/create`）与 `playlist_import_task_status`（`/api/playlist/import/task/status/v2`），即官方「导入外部歌单」接口。三种模式：`local` 元数据导入（`[{name, artist, album}]` → 服务端 `{songName, artistName, albumName}` 匹配）、`text` 原始文本导入（`rpc://playlist/import?text=`）、`link` 跨平台歌单链接导入；另有 `importStarPlaylist`。异步任务模型：建任务 → 轮询状态。可让平台服务端做匹配建单，绕过本地逐首搜索的 405 风控。
+3. **调研：平台自带「文本导入 / 外部歌单导入」接口**（2026-11-28 已调研；网易云 `local` 元数据导入已于 2026-12-10 实施，酷狗/QQ 见后文）：
+   - **网易云 ✅ 本地库已内置，最有复用价值**：`NeteaseCloudMusicApi@4.34.1` 自带 `playlist_import_name_task_create`（`/api/playlist/import/name/task/create`）与 `playlist_import_task_status`（`/api/playlist/import/task/status/v2`），即官方「导入外部歌单」接口。三种模式：`local` 元数据导入（`[{name, artist, album}]` → 服务端 `{songName, artistName, albumName}` 匹配）、`text` 原始文本导入（`rpc://playlist/import?text=`）、`link` 跨平台歌单链接导入；另有 `importStarPlaylist`。异步任务模型：建任务 → 轮询状态。可让平台服务端做匹配建单，绕过本地逐首搜索的 405 风控。**已实施（2026-12-10）**：适配器 `NeteaseAdapter.importPlaylistFromMetadata`（建任务 → 2s 轮询、120s 超时 → 回读歌单对账，响应结构防御性解析）；`SyncTarget.serverImport` + `syncWithOptionalServerImport` 编排（失败回落本地搜索匹配，报告带 `serverImport` 标记）；TextCreator 目标为网易云时显示「服务端导入」开关（默认关闭，偏好持久化），回落时界面提示 + 日志记录；单测 21 项（适配器 8 / 核心 13）。真机账号验证待用户在自己电脑上完成。
    - **酷狗 ✅ 本地库已内置（链接/截图）**：`kugoumusicapi` 自带 `import_playlist.js`：`add_task`（`task_type=0` 传 `url` 链接导入；`task_type≠0` 传 `listid`）、`submit_img`（`img_base64` 截图导入）、`query_task_status` / `query_task`（`show_missed` 含未匹配歌曲，`/pubsongs/v1/query_task`）。走 android 加密网关 `gateway.kugou.com/assetservice/import/v1/*`。无纯文本/元数据导入模式。
    - **QQ ⚠️ 官方有功能、无现成封装**：官方网页导入页 `y.qq.com/y/static/mymusic/songlist_import.html` 支持粘贴文本匹配（虾米/网易云格式）与上传 `.kgl`/`.kwl` 列表文件，客户端另有链接导入；但 `qq-music-api` 社区库未封装该通道，需自行抓包 `u.y.qq.com` RPC（加密参数与反爬成本高）。
    - **Apple Music ❌ 无平台侧接口可借**：官方 MusicKit 无「粘贴文本/链接建单」端点；第三方迁移工具（TuneMyMusic/Soundiiz 等）全部走「搜索 + 建单」实现——即本项目现有链路，无额外接口可复用。
-   - **落地建议（已定）**：下版本实施——网易云 `local` 元数据导入作为「文本快速创建 → 网易云」的替代链路（解析出歌名/歌手/专辑后直投服务端匹配，省逐首搜索、绕风控），`link` 模式可用于跨平台歌单链接直达；酷狗链接导入可用于跨平台迁移；QQ 需抓包暂缓；Apple 维持现状。注意上游随时可能关通道，需保留现有搜索匹配链路作兜底。
+   - **落地建议（已定）**：网易云 `local` 元数据导入已实施（见上）；`link` 模式可用于跨平台歌单链接直达、酷狗链接导入可用于跨平台迁移，列为后续项；QQ 需抓包暂缓；Apple 维持现状。注意上游随时可能关通道，现有搜索匹配链路保留作兜底。
 4. **调研：高价值新平台接入评估**（2026-11-28 已调研并**实施：Spotify + 咪咕已接入**，接入细节见 §3.3；汽水/酷我/千千等结论如下，未实施）：
    - **Spotify（高价值，接入路径已明确）**：
      - **登录**：OAuth 2.0 Authorization Code + PKCE（官方桌面应用推荐流，无需 client secret、发 refresh token、用户授权一次长期有效）；scope 用 `playlist-modify-public/playlist-modify-private/playlist-read-private/user-library-read` 等。重定向走回环 `http://localhost:<port>/callback` 或自定义 scheme（必须在 dashboard 注册），可复用本项目 Apple Music 网页登录的隐藏窗口经验（Spotify 是标准 OAuth，比 Apple 抓 cookie 更规范）。
