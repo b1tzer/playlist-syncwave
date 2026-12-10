@@ -125,7 +125,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 |---|---|
 | `npm run typecheck` | 通过（无错误） |
 | `npm run lint` | 通过（无错误） |
-| `npm run test` | 62 个测试文件、704 项测试全部通过（另 1 个 live 文件跳过、9 项真实网络验证，`LIVE_VERIFY=1 npx vitest run tests/live` 时运行） |
+| `npm run test` | 66 个测试文件、754 项测试全部通过（另 2 个 live 文件跳过、18 项真实网络验证，`LIVE_VERIFY=1 npx vitest run tests/live` 时运行） |
 | `npm run build` | 通过（主进程 / preload / renderer 均产出） |
 
 **代码事实核对**（文档与代码同步基准）：
@@ -140,9 +140,25 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 | 缓存常量 | 列表 TTL 10min / 歌曲 TTL 30min / 令牌桶 3 个、10s 补 1 | `src/core/cachePolicy.ts:18-37` |
 | 同步调优 | 默认 0.6 / 2 / 500ms；预设 0.45 / 0.6 / 0.75 | `src/core/sync/tuning.ts:17-40` |
 | 更新源 | GitHub Releases（唯一源） | `electron-builder.yml:26-32`、`src/main/updater.ts:14-15` |
-| 测试数 | 704（+9 项 live 真实网络验证，需 `LIVE_VERIFY=1`） | `npm run test` 输出 |
+| 测试数 | 754（+18 项 live 真实网络验证，需 `LIVE_VERIFY=1`） | `npm run test` 输出 |
 
 **构建**：本地未执行 `electron-builder` 打包；tag 推送后由发布工作流在 CI 完成三平台未签名构建、更新元数据生成与 draft release（见第 8 节，尚未执行）。
+
+### Spotify 真实链路验证（v0.3，`tests/live/spotifyLive.test.ts`）
+
+覆盖 §5 的两项 Spotify 验收（登录/刷新、歌单读写与同步 ISRC 匹配），默认跳过、只在真账号上跑：
+
+```bash
+node scripts/spotify-login.mjs   # 一次性：浏览器用 Wk 账号授权，refresh token 写入 .env.local
+LIVE_VERIFY=1 npx vitest run tests/live/spotifyLive.test.ts
+```
+
+- 登录脚本走 OAuth PKCE 公共客户端流程（与应用内登录同款 Client ID / 回调 `http://127.0.0.1:8898/callback`），**不使用、不写入 Client Secret**；只保存 refresh token，`.env.local` 已 gitignore。
+- 测试直接用应用内 `SpotifyAdapter`（真实网络），不另写一份 API 客户端；无凭证时 8 项跳过并提示配置方式，不报错。
+- token 刷新不等待 1 小时：用过期凭证触发 `refresh_token` 换取，断言拿到新 token 且请求成功。
+- 临时歌单 `SyncWave-Live-Test-<时间戳>` 用完即删，afterAll 兜底清理，不污染账号。
+- 日志脱敏：测试内挂与主进程同款 `FileLogTransport`，断言当日日志不含明文 access/refresh token。
+- 仍需人工：首次 OAuth 浏览器登录，以及界面视觉检查（登录后账号卡片、歌单列表与同步流程的界面表现）。
 
 ---
 

@@ -58,7 +58,7 @@ npm run typecheck  # TypeScript 全量类型检查
 npm run lint       # ESLint
 ```
 
-发布前依次执行 `npm run typecheck && npm run lint && npm run test && npm run build`，全部通过后再打包；人工验收已于 2026-11-25 完成（清单见 `planning.md` 第 5 节）。当前基线：704 项测试全部通过（62 个测试文件，含 jsdom + Testing Library 组件测试，另 1 个 live 文件跳过），另有 9 项真实网络链路验证可经 `LIVE_VERIFY=1 npx vitest run tests/live` 运行。
+发布前依次执行 `npm run typecheck && npm run lint && npm run test && npm run build`，全部通过后再打包；人工验收已于 2026-11-25 完成（清单见 `planning.md` 第 5 节）。当前基线：754 项测试全部通过（66 个测试文件，含 jsdom + Testing Library 组件测试，另 2 个 live 文件跳过），另有 18 项真实网络链路验证可经 `LIVE_VERIFY=1 npx vitest run tests/live` 运行（其中 Spotify 9 项需先 `node scripts/spotify-login.mjs` 登录一次，见 `planning.md` 第 4 节）。
 
 ### 打包
 
