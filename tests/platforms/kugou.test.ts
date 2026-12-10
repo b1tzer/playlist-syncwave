@@ -178,10 +178,14 @@ describe('KugouAdapter — 映射契约', () => {
       string,
       unknown
     >;
-    // 敏感 cookie 子树整体掩码（沿用现有脱敏语义），凭证值绝不明文出现
+    // 敏感 cookie 子树逐项掩码（递归深度修复后保留结构、逐值掩码，
+    // 旧行为是对象被 String 成 '[object Object]' 丢失结构），凭证值绝不明文出现
     expect(JSON.stringify(requestBody)).not.toContain('t1');
     expect(JSON.stringify(requestBody)).not.toContain('555');
-    expect(requestBody.cookie).toBe('[object Object]');
+    const cookie = requestBody.cookie as Record<string, unknown>;
+    expect(typeof cookie).toBe('object');
+    expect(cookie['token']).toBe('***');
+    expect(cookie['userid']).toBe('***');
     expect(typeof requestBody.page).toBe('number');
 
     const responseBody = JSON.parse(entry!.context!.responseBody as string) as Record<

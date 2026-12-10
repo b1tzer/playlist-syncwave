@@ -142,6 +142,119 @@ describe('logHttpError - 请求失败详情记录', () => {
     expect(memory.entries[0].level).toBe('error');
   });
 
+  it('开发模式下字符串 JSON 正文先解析再脱敏，不再原样落盘', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const memory = setup();
+    const log = createLogger({ module: 'test.http' });
+
+    logHttpError(log, 'http.call', '请求失败', new Error('boom'), {
+      method: 'POST',
+      url: '/api/login',
+      requestBody: '{"token":"SECRET-TOKEN-1234567890","keyword":"周杰伦"}',
+      status: 500,
+    });
+
+    const requestBody = JSON.parse(memory.entries[0].context!.requestBody as string) as Record<
+      string,
+      unknown
+    >;
+    expect(String(requestBody.token)).not.toContain('SECRET-TOKEN');
+    expect(String(requestBody.token)).toContain('****');
+    expect(requestBody.keyword).toBe('周杰伦');
+  });
+
+  it('开发模式下 form 表单字符串正文按 key=value 脱敏', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const memory = setup();
+    const log = createLogger({ module: 'test.http' });
+
+    logHttpError(log, 'http.call', '请求失败', new Error('boom'), {
+      method: 'POST',
+      url: '/api/sms-login',
+      requestBody: 'phone=13800138000&smsCode=123456&keyword=test',
+      status: 500,
+    });
+
+    const requestBody = JSON.parse(memory.entries[0].context!.requestBody as string) as string;
+    expect(requestBody).not.toContain('13800138000');
+    expect(requestBody).not.toContain('123456');
+    expect(requestBody).toContain('phone=***');
+    expect(requestBody).toContain('smsCode=***');
+    expect(requestBody).toContain('keyword=test');
+  });
+
+  it('开发模式下原始 cookie 串正文按 key=value 脱敏', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const memory = setup();
+    const log = createLogger({ module: 'test.http' });
+
+    logHttpError(log, 'http.call', '请求失败', new Error('boom'), {
+      method: 'GET',
+      url: '/api/cookie',
+      requestBody: 'pacmtoken=SECRET-PACM-1234567890; theme=dark',
+      status: 500,
+    });
+
+    const requestBody = JSON.parse(memory.entries[0].context!.requestBody as string) as string;
+    expect(requestBody).not.toContain('SECRET-PACM');
+    expect(requestBody).toContain('pacmtoken=***');
+    expect(requestBody).toContain('theme=dark');
+  });
+
+  it('无敏感键的字符串正文原样保留', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const memory = setup();
+    const log = createLogger({ module: 'test.http' });
+
+    logHttpError(log, 'http.call', '请求失败', new Error('boom'), {
+      method: 'GET',
+      url: '/api/plain',
+      requestBody: 'plain text, no secrets here',
+      status: 500,
+    });
+
+    expect(JSON.parse(memory.entries[0].context!.requestBody as string)).toBe(
+      'plain text, no secrets here',
+    );
+  });
+
+  it('URL 查询参数中的敏感值被掩码，非敏感参数与 host/path 保留', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const memory = setup();
+    const log = createLogger({ module: 'test.http' });
+
+    logHttpError(log, 'http.call', '请求失败', new Error('boom'), {
+      method: 'GET',
+      url: 'https://api.example.com/v1/search?access_token=SECRET1234567890&apiKey=KEY1234567890&q=test&page=2',
+      status: 500,
+    });
+
+    const url = memory.entries[0].context!.url as string;
+    expect(url).not.toContain('SECRET1234567890');
+    expect(url).not.toContain('KEY1234567890');
+    expect(url).toContain('https://api.example.com/v1/search');
+    expect(url).toContain('access_token=***');
+    expect(url).toContain('apiKey=***');
+    expect(url).toContain('q=test');
+    expect(url).toContain('page=2');
+  });
+
+  it('生产模式下 URL 查询参数同样脱敏', () => {
+    const memory = setup();
+    const log = createLogger({ module: 'test.http' });
+
+    logHttpError(log, 'http.call', '请求失败', new Error('boom'), {
+      method: 'GET',
+      url: '/api/search?access_token=SECRET1234567890&keyword=abc',
+      status: 500,
+    });
+
+    const url = memory.entries[0].context!.url as string;
+    expect(url).not.toContain('SECRET1234567890');
+    expect(url).toContain('access_token=***');
+    expect(url).toContain('keyword=abc');
+  });
+
   it('非 Error 异常原样传给 logger，由日志层归一记录', () => {
     const memory = setup();
     const log = createLogger({ module: 'test.http' });

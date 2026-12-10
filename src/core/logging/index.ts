@@ -9,7 +9,7 @@ export type {
   LogTransport,
 } from './types';
 export { LOG_LEVELS, isLogLevel, meetsLevel, parseLogLevel } from './levels';
-export { isSensitiveKey, sanitizeContext, sanitizeValue } from './redact';
+export { isSensitiveKey, sanitizeContext, sanitizeValue, scrubSensitiveText } from './redact';
 export { formatConsole, formatJsonLine } from './format';
 export { LOG_MESSAGE_EN } from './messages';
 export { ConsoleTransport, createConsoleTransport, isTestEnv } from './transports';
