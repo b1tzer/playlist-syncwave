@@ -23,6 +23,10 @@ export interface UsePlaylistSyncArgs {
     name: string;
     source: string;
     sourceLocalPlaylistId?: string;
+    /** 优先尝试服务端导入（仅目标平台支持时生效）：失败自动回落本地匹配 */
+    serverImport?: boolean;
+    /** 来源歌单分享链接：目标支持链接导入（如酷狗）时优先走链接导入 */
+    sourcePlaylistUrl?: string;
   }) => void | Promise<void>;
   t: TranslateFn;
 }
@@ -70,7 +74,12 @@ export function usePlaylistSync(args: UsePlaylistSyncArgs) {
           selected.map(
             async (
               p,
-            ): Promise<{ name: string; queries: MatchQuery[]; localId?: string } | null> => {
+            ): Promise<{
+              name: string;
+              queries: MatchQuery[];
+              localId?: string;
+              sourceUrl?: string;
+            } | null> => {
               try {
                 const res = await window.electronAPI.platforms.playlistSongs(sourcePlatform, p.id);
                 const seen = new Set<string>();
@@ -110,7 +119,7 @@ export function usePlaylistSync(args: UsePlaylistSyncArgs) {
                     error: e instanceof Error ? e.message : String(e),
                   });
                 }
-                return { name: p.name, queries, localId };
+                return { name: p.name, queries, localId, sourceUrl: p.webUrl };
               } catch (e) {
                 skippedFailed += 1;
                 log.error('playlist.sync-gather-failed', '拉取歌单歌曲失败，该歌单跳过', e, {
@@ -122,7 +131,12 @@ export function usePlaylistSync(args: UsePlaylistSyncArgs) {
             },
           ),
         )
-      ).filter((x): x is { name: string; queries: MatchQuery[]; localId?: string } => x !== null);
+      ).filter(
+        (
+          x,
+        ): x is { name: string; queries: MatchQuery[]; localId?: string; sourceUrl?: string } =>
+          x !== null,
+      );
 
       if (prepared.length === 0) {
         notify(
@@ -140,6 +154,12 @@ export function usePlaylistSync(args: UsePlaylistSyncArgs) {
       // 每个歌单独立任务（各建各的歌单）；useSyncRunner 内部并发计数，
       // 待确认会话按先到先弹排队，其余可从同步历史「去确认」恢复
       for (const item of prepared) {
+        // 酷狗链接导入：源歌单是网易云/QQ 且有分享链接时，优先走酷狗服务端
+        // 链接导入建单（失败自动回落本地逐首搜索）；其余情况行为与原来完全一致
+        const useLinkImport =
+          targetPlatform === 'kugou' &&
+          (sourcePlatform === 'netease' || sourcePlatform === 'qq') &&
+          Boolean(item.sourceUrl);
         void run({
           targetPlatform,
           queries: item.queries,
@@ -147,6 +167,9 @@ export function usePlaylistSync(args: UsePlaylistSyncArgs) {
           // 携带来源平台 id：同步历史展示「A 平台 → B 平台」，而非笼统的「歌单导入」
           source: `playlist-import:${sourcePlatform}`,
           sourceLocalPlaylistId: item.localId,
+          ...(useLinkImport
+            ? { serverImport: true, sourcePlaylistUrl: item.sourceUrl }
+            : {}),
         });
       }
     } catch (e) {

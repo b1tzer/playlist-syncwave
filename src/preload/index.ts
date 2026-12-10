@@ -294,6 +294,8 @@ const api = {
         sourceLocalPlaylistId?: string;
         /** 优先尝试服务端导入（仅目标平台支持时生效）：失败自动回落本地匹配 */
         serverImport?: boolean;
+        /** 来源歌单分享链接：目标支持链接导入（如酷狗）时优先走链接导入 */
+        sourcePlaylistUrl?: string;
       },
     ): Promise<{ taskId: string; report: SyncReport }> =>
       invoke('platform:sync-playlist', platform, req),

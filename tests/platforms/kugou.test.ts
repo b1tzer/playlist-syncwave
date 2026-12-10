@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { setDefaultTransports, type LogEntry, type LogTransport } from '@core/logging';
-import { KugouAdapter, type KugouApi, type KugouDevice } from '../../src/platforms/kugou';
+import { KugouAdapter, isKugouImportLinkSupported, type KugouApi, type KugouDevice } from '../../src/platforms/kugou';
 
 /** 收集日志的内存传输 */
 class MemoryTransport implements LogTransport {
@@ -789,5 +789,265 @@ describe('KugouAdapter — 映射契约', () => {
     expect(await adapter.getUserPlaylists('c', '1')).toEqual([]);
     expect(await adapter.searchSongs('c', 'x')).toEqual([]);
     await expect(adapter.getPlaylistSongs('c', 'nonexistent')).rejects.toThrow('找不到歌单');
+  });
+});
+
+describe('KugouAdapter — 服务端链接导入', () => {
+  const fast = { pollIntervalMs: 5, timeoutMs: 1000 };
+  const credential = 'token=<redacted>;userid=123';
+  const neteaseUrl = 'https://music.163.com/#/playlist?id=123456';
+  const qqUrl = 'https://y.qq.com/n/ryqq/playlist/123456';
+
+  /**
+   * 默认成功路径：add_task 返回 task_id，首轮轮询 status=3 终态成功，
+   * query_task 读回两首歌与一条未匹配，改名成功。
+   * 响应形状为按库文档推断的合理结构（add_task 的任务 id 字段名、
+   * status 响应字段路径、query_task 的歌曲/未匹配字段未经真机验证）。
+   */
+  function importApi(overrides: Partial<KugouApi> = {}): KugouApi {
+    const statusFn =
+      overrides.import_playlist !== undefined
+        ? undefined
+        : async () => ({
+            status: 200,
+            body: { status: 1, data: [{ task_id: 'task-1', status: 3, listid: '777' }] },
+            cookie: [],
+          });
+    return makeApi({
+      import_playlist: async (params) => {
+        const operation = params?.operation;
+        if (operation === 'add_task') {
+          return { status: 200, body: { status: 1, data: { task_id: 'task-1' } }, cookie: [] };
+        }
+        if (operation === 'query_task_status') {
+          return statusFn!();
+        }
+        if (operation === 'query_task') {
+          return {
+            status: 200,
+            body: {
+              status: 1,
+              data: {
+                listid: '777',
+                listname: '原歌单名',
+                songs: [
+                  { hash: 'ABC123', songname: '晴天', singername: '周杰伦', album_name: 'Jay' },
+                  { hash: 'DEF456', songname: '稻香', singername: '周杰伦', album_name: '稻香' },
+                ],
+                missed: [{ songname: '不存在之歌', singername: '虚构艺人' }],
+              },
+            },
+            cookie: [],
+          };
+        }
+        throw { status: 400, body: { error_msg: `不支持的操作: ${String(operation)}` }, cookie: [] };
+      },
+      // 改名需解析歌单索引：列表里含刚导入的歌单
+      user_playlist: async () => ({
+        status: 200,
+        body: { data: { info: [{ listid: '777', name: '原歌单名', type: 0, total_ver: 0 }] } },
+        cookie: [],
+      }),
+      ...overrides,
+    });
+  }
+
+  it('链接导入成功全流程：建任务→轮询成功→读回歌曲与未匹配→改名', async () => {
+    const addTaskFn = vi.fn(async () => ({
+      status: 200,
+      body: { status: 1, data: { task_id: 'task-1' } },
+      cookie: [],
+    }));
+    const updateFn = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }));
+    const onPoll = vi.fn();
+    const api = importApi({
+      import_playlist: async (params) => {
+        if (params?.operation === 'add_task') return addTaskFn(params);
+        const fallback = importApi();
+        return fallback.import_playlist!(params);
+      },
+      playlist_update: updateFn,
+    });
+    const result = await new KugouAdapter(api, DEVICE).importPlaylistFromLink(
+      credential,
+      neteaseUrl,
+      '目标歌单名',
+      { ...fast, onPoll },
+    );
+    expect(addTaskFn).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'add_task', task_type: 0, url: neteaseUrl }),
+    );
+    expect(result.playlistId).toBe('777');
+    expect(result.matchedCount).toBe(2);
+    expect(result.unmatchedCount).toBe(1);
+    expect(result.songs?.map((s) => s.id)).toEqual(['abc123', 'def456']);
+    expect(result.songs?.map((s) => s.title)).toEqual(['晴天', '稻香']);
+    expect(result.renamed).toBe(true);
+    expect(updateFn).toHaveBeenCalledWith(
+      expect.objectContaining({ listid: '777', name: '目标歌单名' }),
+    );
+    expect(onPoll).toHaveBeenCalled();
+  });
+
+  it('QQ 歌单链接同样可导入', async () => {
+    const result = await new KugouAdapter(importApi(), DEVICE).importPlaylistFromLink(
+      credential,
+      qqUrl,
+      '目标歌单名',
+      fast,
+    );
+    expect(result.playlistId).toBe('777');
+    expect(result.matchedCount).toBe(2);
+  });
+
+  it('建任务直接返回歌单 id：跳过轮询直接读回', async () => {
+    const statusFn = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }));
+    const api = importApi({
+      import_playlist: async (params) => {
+        if (params?.operation === 'add_task') {
+          return { status: 200, body: { status: 1, data: { listid: '777' } }, cookie: [] };
+        }
+        if (params?.operation === 'query_task_status') return statusFn(params);
+        const fallback = importApi();
+        return fallback.import_playlist!(params);
+      },
+    });
+    const result = await new KugouAdapter(api, DEVICE).importPlaylistFromLink(
+      credential,
+      neteaseUrl,
+      '目标歌单名',
+      fast,
+    );
+    expect(result.playlistId).toBe('777');
+    expect(statusFn).not.toHaveBeenCalled();
+    expect(result.songs).toHaveLength(2);
+  });
+
+  it('任务失败：状态 >=10 抛中文错误', async () => {
+    const api = importApi({
+      import_playlist: async (params) => {
+        if (params?.operation === 'add_task') {
+          return { status: 200, body: { status: 1, data: { task_id: 'task-1' } }, cookie: [] };
+        }
+        if (params?.operation === 'query_task_status') {
+          return {
+            status: 200,
+            body: {
+              status: 1,
+              data: [{ task_id: 'task-1', status: 12, msg: '链接无法识别' }],
+            },
+            cookie: [],
+          };
+        }
+        const fallback = importApi();
+        return fallback.import_playlist!(params);
+      },
+    });
+    await expect(
+      new KugouAdapter(api, DEVICE).importPlaylistFromLink(credential, neteaseUrl, '目标歌单名', fast),
+    ).rejects.toThrow('服务端导入失败');
+  });
+
+  it('轮询超时：一直处理中直到超时抛错', async () => {
+    const api = importApi({
+      import_playlist: async (params) => {
+        if (params?.operation === 'add_task') {
+          return { status: 200, body: { status: 1, data: { task_id: 'task-1' } }, cookie: [] };
+        }
+        if (params?.operation === 'query_task_status') {
+          return {
+            status: 200,
+            body: { status: 1, data: [{ task_id: 'task-1', status: 1 }] },
+            cookie: [],
+          };
+        }
+        const fallback = importApi();
+        return fallback.import_playlist!(params);
+      },
+    });
+    await expect(
+      new KugouAdapter(api, DEVICE).importPlaylistFromLink(credential, neteaseUrl, '目标歌单名', {
+        pollIntervalMs: 5,
+        timeoutMs: 30,
+      }),
+    ).rejects.toThrow('超时');
+  });
+
+  it('非法 URL：非网易云/QQ 歌单链接抛错且不发请求', async () => {
+    const importFn = vi.fn(async () => ({ status: 200, body: {}, cookie: [] }));
+    const api = importApi({ import_playlist: importFn });
+    await expect(
+      new KugouAdapter(api, DEVICE).importPlaylistFromLink(
+        credential,
+        'https://open.spotify.com/playlist/abc',
+        '目标歌单名',
+        fast,
+      ),
+    ).rejects.toThrow('仅支持网易云 / QQ 音乐歌单链接');
+    expect(importFn).not.toHaveBeenCalled();
+  });
+
+  it('响应结构异常：建任务无 taskId 抛错', async () => {
+    const api = importApi({
+      import_playlist: async (params) => {
+        if (params?.operation === 'add_task') {
+          return { status: 200, body: { status: 1, data: {} }, cookie: [] };
+        }
+        const fallback = importApi();
+        return fallback.import_playlist!(params);
+      },
+    });
+    await expect(
+      new KugouAdapter(api, DEVICE).importPlaylistFromLink(credential, neteaseUrl, '目标歌单名', fast),
+    ).rejects.toThrow('未拿到导入任务');
+  });
+
+  it('读回结构无法识别：只返回歌单 id，不编造数量与清单', async () => {
+    const api = importApi({
+      import_playlist: async (params) => {
+        if (params?.operation === 'query_task') {
+          return { status: 200, body: { status: 1, data: {} }, cookie: [] };
+        }
+        const fallback = importApi();
+        return fallback.import_playlist!(params);
+      },
+    });
+    const result = await new KugouAdapter(api, DEVICE).importPlaylistFromLink(
+      credential,
+      neteaseUrl,
+      '目标歌单名',
+      fast,
+    );
+    expect(result.playlistId).toBe('777');
+    expect(result.songs).toBeUndefined();
+    expect(result.matchedCount).toBeUndefined();
+    expect(result.unmatchedCount).toBeUndefined();
+  });
+
+  it('改名失败不影响任务：返回 renamed=false，歌单 id 仍在', async () => {
+    const api = importApi({
+      playlist_update: async () => {
+        throw { status: 502, body: { error_msg: '改名失败' }, cookie: [] };
+      },
+    });
+    const result = await new KugouAdapter(api, DEVICE).importPlaylistFromLink(
+      credential,
+      neteaseUrl,
+      '目标歌单名',
+      fast,
+    );
+    expect(result.playlistId).toBe('777');
+    expect(result.renamed).toBe(false);
+  }, 15000);
+
+  it('URL 准入判断：仅网易云/QQ 歌单链接放行', () => {
+    expect(isKugouImportLinkSupported('https://music.163.com/#/playlist?id=123456')).toBe(true);
+    expect(isKugouImportLinkSupported('https://music.163.com/playlist?id=123456')).toBe(true);
+    expect(isKugouImportLinkSupported('https://y.qq.com/n/ryqq/playlist/123456')).toBe(true);
+    expect(isKugouImportLinkSupported('https://m.y.qq.com/n/ryqq/playlist/123456')).toBe(true);
+    expect(isKugouImportLinkSupported('https://open.spotify.com/playlist/abc')).toBe(false);
+    expect(isKugouImportLinkSupported('https://music.163.com/#/song?id=123')).toBe(false);
+    expect(isKugouImportLinkSupported('https://y.qq.com/n/ryqq/album/123')).toBe(false);
+    expect(isKugouImportLinkSupported('not a url')).toBe(false);
   });
 });

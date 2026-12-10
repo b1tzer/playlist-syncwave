@@ -3,7 +3,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { PlatformPlaylist, PlatformSong } from '@core/models/platform';
-import { SearchError } from '@core/models/sync';
+import {
+  SearchError,
+  SyncAbortedError,
+  type ServerImportPollInfo,
+  type ServerImportResult,
+} from '@core/models/sync';
 import type {
   EncyclopediaCandidate,
   EncyclopediaContent,
@@ -1132,6 +1137,583 @@ export class KugouAdapter extends BasePlatformAdapter {
       cookie: this.buildCookie(credential),
     });
   }
+
+  // --- 服务端链接导入（酷狗官方导入接口：外部歌单链接建任务 → 轮询状态）---
+
+  /**
+   * 服务端链接导入：把网易云 / QQ 音乐歌单链接交给酷狗服务端拉取建单，
+   * 绕过本地逐首搜索。异步任务模型：建任务拿 taskId → 轮询状态（默认 2s 间隔、
+   * 120s 超时）→ 成功后读回歌单与未匹配清单，歌单名不一致时改名。
+   * 响应结构未经真机验证（库文档只写明：状态 3=成功、>=10=失败、其余处理中），
+   * 轮询解析全部防御性进行——只认明确的终态信号（数值状态 3 / 成功类状态词 /
+   * 非占位歌单 id 出现），未知字段不 crash，无法识别的状态继续轮询直至超时；
+   * 超时/失败时抛中文错误，调用方回落本地匹配。建任务成功但读回/改名失败时不抛错
+   * （歌单已建成），只返回 playlistId 与可解析的数量、改名结果。
+   * 单次状态查询瞬时失败只记日志继续轮询，连续失败 5 次才抛错。
+   */
+  async importPlaylistFromLink(
+    cookie: string,
+    sourceUrl: string,
+    playlistName: string,
+    options: {
+      pollIntervalMs?: number;
+      timeoutMs?: number;
+      shouldAbort?: () => boolean;
+      /** 轮询进度回调：建任务后与每次查到状态后触发（只报已等待时间与上游原样文本） */
+      onPoll?: (info: ServerImportPollInfo) => void;
+    } = {},
+  ): Promise<ServerImportResult> {
+    if (!isKugouImportLinkSupported(sourceUrl)) {
+      throw new Error('酷狗：仅支持网易云 / QQ 音乐歌单链接导入');
+    }
+    const pollIntervalMs = options.pollIntervalMs ?? 2000;
+    const timeoutMs = options.timeoutMs ?? 120_000;
+    const startedAt = Date.now();
+    const createBody = await this.call(this.api.import_playlist!, {
+      operation: 'add_task',
+      task_type: 0,
+      url: sourceUrl,
+      cookie: this.buildCookie(cookie),
+    });
+    // 建任务响应可能直接带新建歌单 id（同步完成）：直接走读回，不再轮询
+    const directPlaylistId = extractKugouImportPlaylistId(createBody);
+    const taskId = extractKugouImportTaskId(createBody);
+    if (directPlaylistId !== undefined) {
+      this.log.info('import.task-done', '服务端导入建任务直接返回歌单 id', {
+        playlistName,
+        playlistId: directPlaylistId,
+        sourceUrl,
+      });
+      return this.finishKugouImport(cookie, directPlaylistId, playlistName);
+    }
+    if (!taskId) {
+      this.log.warn('import.create-no-task', '服务端导入建任务未返回 taskId', {
+        playlistName,
+        sourceUrl,
+      });
+      throw new Error('酷狗：服务端导入失败（未拿到导入任务 id），请重试或走本地匹配');
+    }
+    this.log.info('import.task-created', '服务端导入任务已创建', {
+      playlistName,
+      taskId,
+      sourceUrl,
+    });
+
+    // 轮询任务状态直至终态或超时；单次查询瞬时失败只记日志继续，连续失败才抛错
+    let consecutiveFailures = 0;
+    for (;;) {
+      if (options.shouldAbort?.()) {
+        throw new SyncAbortedError({
+          items: [],
+          failed: [],
+          total: 0,
+          matched: 0,
+          added: 0,
+        });
+      }
+      let statusBody: JsonObject;
+      try {
+        statusBody = await this.call(this.api.import_playlist!, {
+          operation: 'query_task_status',
+          ids: [taskId],
+          cookie: this.buildCookie(cookie),
+        });
+        consecutiveFailures = 0;
+      } catch (e) {
+        consecutiveFailures += 1;
+        const elapsedSeconds = Math.round((Date.now() - startedAt) / 1000);
+        this.log.warn('import.task-poll-error', '服务端导入状态查询失败，继续轮询', {
+          taskId,
+          consecutiveFailures,
+          elapsedSeconds,
+          message: e instanceof Error ? e.message : String(e),
+        });
+        options.onPoll?.({ elapsedMs: Date.now() - startedAt });
+        if (Date.now() - startedAt >= timeoutMs) {
+          throw new Error(
+            `酷狗：服务端导入超时（${Math.round(timeoutMs / 1000)}s 未完成），请重试或走本地匹配`,
+          );
+        }
+        if (consecutiveFailures >= KUGOU_IMPORT_MAX_CONSECUTIVE_POLL_FAILURES) {
+          throw new Error(
+            `酷狗：服务端导入状态查询连续失败 ${KUGOU_IMPORT_MAX_CONSECUTIVE_POLL_FAILURES} 次（网络不稳定），请重试或走本地匹配`,
+          );
+        }
+        await sleep(pollIntervalMs);
+        continue;
+      }
+      const parsed = parseKugouImportTaskStatus(statusBody, taskId);
+      const elapsedMs = Date.now() - startedAt;
+      options.onPoll?.({
+        elapsedMs,
+        taskProcess: parsed.message,
+        status: parsed.status,
+      });
+      if (parsed.outcome === 'success') {
+        const playlistId = parsed.playlistId;
+        if (!playlistId) {
+          throw new Error(
+            '酷狗：服务端导入已完成，但未返回新建歌单 id，请在酷狗客户端核对后重试',
+          );
+        }
+        this.log.info('import.task-done', '服务端导入任务完成', {
+          playlistName,
+          playlistId,
+          status: parsed.status,
+        });
+        return this.finishKugouImport(cookie, playlistId, playlistName);
+      }
+      if (parsed.outcome === 'failed') {
+        throw new Error(
+          `酷狗：服务端导入失败${parsed.message ? `（${parsed.message}）` : ''}，请重试或走本地匹配`,
+        );
+      }
+      // 未终态：继续轮询；超时按失败处理，调用方回落本地匹配
+      if (Date.now() - startedAt >= timeoutMs) {
+        this.log.warn('import.task-timeout', '服务端导入轮询超时', {
+          playlistName,
+          taskId,
+          timeoutMs,
+        });
+        throw new Error(
+          `酷狗：服务端导入超时（${Math.round(timeoutMs / 1000)}s 未完成），请重试或走本地匹配`,
+        );
+      }
+      this.log.debug('import.task-polling', '服务端导入任务进行中', {
+        taskId,
+        status: parsed.status,
+        elapsedSeconds: Math.round(elapsedMs / 1000),
+      });
+      await sleep(pollIntervalMs);
+    }
+  }
+
+  /** 导入成功收尾：query_task 读回歌曲与未匹配清单，再按需改名 */
+  private async finishKugouImport(
+    cookie: string,
+    playlistId: string,
+    playlistName: string,
+  ): Promise<ServerImportResult> {
+    const readBack = await this.readBackImportedPlaylist(cookie, playlistId);
+    const renamed = await this.renameImportedPlaylist(
+      cookie,
+      playlistId,
+      playlistName,
+      readBack?.listName,
+    );
+    return {
+      playlistId,
+      ...(readBack?.matchedCount !== undefined ? { matchedCount: readBack.matchedCount } : {}),
+      ...(readBack?.unmatchedCount !== undefined
+        ? { unmatchedCount: readBack.unmatchedCount }
+        : {}),
+      ...(readBack?.songs !== undefined ? { songs: readBack.songs } : {}),
+      renamed,
+    };
+  }
+
+  /**
+   * 服务端导入成功后把歌单改成用户要的名字（best-effort）：
+   * 服务端按源歌单命名新建歌单，与目标名不一致时才改名；当前歌单名取不到时
+   * 也直接尝试改名一次（改名接口按 id 操作，与当前名无关）。改名失败只记 warn、
+   * 不让整个任务失败，调用方据 renamed 在报告里注明。改名接口幂等，
+   * 瞬时网络抖动时重试 3 次。
+   */
+  private async renameImportedPlaylist(
+    cookie: string,
+    playlistId: string,
+    playlistName: string,
+    currentName?: string,
+  ): Promise<boolean> {
+    if (currentName !== undefined && currentName.trim() === playlistName.trim()) {
+      return true;
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await this.doRenamePlaylist(cookie, playlistId, playlistName);
+        this.log.info('import.renamed', '服务端导入后已改名', { playlistId, playlistName });
+        return true;
+      } catch (e) {
+        this.log.warn('import.rename-failed', '服务端导入后改名失败，保留服务端默认名', {
+          playlistId,
+          playlistName,
+          attempt: attempt + 1,
+          message: e instanceof Error ? e.message : String(e),
+        });
+        if (attempt < 2) await sleep(2000);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 服务端导入成功后读回歌单歌曲与未匹配清单（query_task，show_missed=1）：
+   * 读不到返回 undefined，不抛错（引擎回落拉取目标歌单对账）。
+   * 响应结构未经真机验证：歌曲/未匹配清单只在可识别的数组字段下才采纳，
+   * 映射不到歌名/歌手的条目丢弃；整页无一可映射时不返回 songs，
+   * 只返回可数的数量（引擎仍以歌单实际内容对账为准）。
+   */
+  private async readBackImportedPlaylist(
+    cookie: string,
+    playlistId: string,
+  ): Promise<
+    | {
+        songs?: PlatformSong[];
+        matchedCount?: number;
+        unmatchedCount?: number;
+        listName?: string;
+      }
+    | undefined
+  > {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const songs: PlatformSong[] = [];
+        const seenSongKeys = new Set<string>();
+        const missedKeys = new Set<string>();
+        let matchedTotal: number | undefined;
+        let missedTotal: number | undefined;
+        let listName: string | undefined;
+        const pageSize = 100;
+        for (let page = 1; page <= 50; page++) {
+          const body = await this.call(this.api.import_playlist!, {
+            operation: 'query_task',
+            listid: playlistId,
+            page,
+            pagesize: pageSize,
+            show_missed: 1,
+            cookie: this.buildCookie(cookie),
+          });
+          const parsed = parseKugouImportResult(body);
+          if (parsed.listName !== undefined) listName = parsed.listName;
+          if (parsed.songCount !== undefined) matchedTotal = parsed.songCount;
+          if (parsed.missedCount !== undefined) missedTotal = parsed.missedCount;
+          for (const item of parsed.songs) {
+            const song = mapKugouImportSong(item);
+            if (!song) continue;
+            const key = song.id || `${song.title}|${song.artist}`;
+            if (seenSongKeys.has(key)) continue;
+            seenSongKeys.add(key);
+            songs.push(song);
+          }
+          for (const item of parsed.missed) {
+            const title = pickString(asObject(item).songname, asObject(item).name, asObject(item).title);
+            const artist = pickString(
+              asObject(item).singername,
+              asObject(item).author_name,
+              asObject(item).singer,
+              asObject(item).author,
+            );
+            missedKeys.add(`${title ?? ''}|${artist ?? ''}`);
+          }
+          if (parsed.songs.length < pageSize) break;
+        }
+        // 数量以服务端数组长度为准（分页累积去重后）；整页无一可映射时只报数量不报清单
+        const matchedCount = matchedTotal ?? (songs.length > 0 ? songs.length : undefined);
+        const unmatchedCount = missedTotal ?? (missedKeys.size > 0 ? missedKeys.size : undefined);
+        return {
+          ...(songs.length > 0 ? { songs } : {}),
+          ...(matchedCount !== undefined ? { matchedCount } : {}),
+          ...(unmatchedCount !== undefined ? { unmatchedCount } : {}),
+          ...(listName !== undefined ? { listName } : {}),
+        };
+      } catch (e) {
+        this.log.warn('import.read-back-failed', '服务端导入后回读歌单失败', {
+          playlistId,
+          attempt: attempt + 1,
+          message: e instanceof Error ? e.message : String(e),
+        });
+        if (attempt < 2) await sleep(2000);
+      }
+    }
+    return undefined;
+  }
+}
+
+/** 服务端导入轮询：单次状态查询瞬时失败的连续容忍次数（超过即抛错走回落） */
+const KUGOU_IMPORT_MAX_CONSECUTIVE_POLL_FAILURES = 5;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 酷狗服务端链接导入只接受网易云 / QQ 音乐歌单链接（酷狗服务端只认这两家）：
+ * 网易云分享链接形如 music.163.com/#/playlist?id=xxx（歌单 id 在 hash 里），
+ * QQ 音乐分享链接形如 y.qq.com/n/ryqq/playlist/xxx（m.y.qq.com 同形）。
+ * 其余链接一律拒绝，调用方回落本地搜索匹配。
+ */
+export function isKugouImportLinkSupported(rawUrl: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  const host = url.hostname.toLowerCase();
+  if (host === 'music.163.com') {
+    return /playlist/i.test(`${url.pathname}${url.hash}`);
+  }
+  if (host === 'y.qq.com' || host === 'm.y.qq.com') {
+    return /\/playlist\//i.test(url.pathname);
+  }
+  return false;
+}
+
+/** 响应体中取首个指定键的非空字符串/数字值 */
+function pickKugouFieldValue(obj: JsonObject, keys: string[]): unknown {
+  for (const key of keys) {
+    const value = obj[key];
+    if (typeof value === 'string' && value.length > 0) return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+/** 导入响应可能嵌套的层级：body / body.data / body.result / body.data.result */
+function kugouImportLayers(body: JsonObject): JsonObject[] {
+  const data = asObject(body.data);
+  return [body, data, asObject(body.result), asObject(data.result)];
+}
+
+/** 导入建任务响应中找 taskId：taskId/task_id/id 均可（建任务产物即任务） */
+function extractKugouImportTaskId(body: JsonObject): string | undefined {
+  for (const obj of kugouImportLayers(body)) {
+    const value = pickKugouFieldValue(obj, ['taskId', 'task_id', 'taskID', 'taskid', 'id']);
+    if (value !== undefined) return String(value);
+  }
+  return undefined;
+}
+
+/**
+ * 响应体中找新建歌单 id：只认 listid/playlistId 系键名，绝不把通用 id 当歌单 id
+ *（建任务响应里的 id 是任务 id，误认会导致回读一个不存在的歌单）。
+ */
+function extractKugouImportPlaylistId(body: JsonObject): string | undefined {
+  for (const obj of kugouImportLayers(body)) {
+    const value = pickKugouFieldValue(obj, [
+      'playlistId',
+      'playlist_id',
+      'playlistID',
+      'listid',
+      'list_id',
+      'listId',
+    ]);
+    if (value === undefined || value === null) continue;
+    const id = String(value).trim();
+    // 进行中的任务会带 listid: 0 占位，不是真正的歌单 id，不得据此判成功
+    if (id !== '' && id !== '0') return id;
+  }
+  return undefined;
+}
+
+/** 任务对象里找歌单 id：通用 id 只有与 taskId 不同时才可能是歌单 id */
+function extractKugouTaskObjectPlaylistId(task: JsonObject, taskId: string): string | undefined {
+  const id = pickKugouFieldValue(task, ['id']);
+  if (id === undefined) return undefined;
+  const s = String(id).trim();
+  if (s === '' || s === '0' || s === taskId) return undefined;
+  return s;
+}
+
+/**
+ * 任务状态响应中找任务对象：data 可能是对象或数组，result 也可能包一层；
+ * data.tasks / data.list 均可能是任务数组。
+ */
+function findKugouImportTaskObject(body: JsonObject): JsonObject | undefined {
+  const dataArray = asArray(body.data);
+  const data = asObject(body.data);
+  const candidates: unknown[] = [
+    ...dataArray,
+    ...asArray(data.tasks),
+    ...asArray(data.list),
+    ...asArray(asObject(body.result).tasks),
+    ...asArray(body.tasks),
+    data,
+    asObject(body.result),
+    asObject(data.result),
+    body,
+  ];
+  const keys = [
+    'status',
+    'state',
+    'taskStatus',
+    'task_status',
+    'taskId',
+    'task_id',
+    'listid',
+    'playlistId',
+    'finished',
+    'success',
+  ];
+  for (const candidate of candidates) {
+    const obj = asObject(candidate);
+    if (keys.some((k) => obj[k] !== undefined)) return obj;
+  }
+  return undefined;
+}
+
+interface ParsedKugouImportStatus {
+  outcome: 'success' | 'failed' | 'pending';
+  playlistId?: string;
+  message?: string;
+  /** 上游原样状态（数值转字符串，如 "3"；或状态词，如 SUCCESS） */
+  status?: string;
+}
+
+/**
+ * 导入任务状态防御性解析：只认明确的终态信号——
+ * 成功：数值状态 3（库文档明文）/ 成功类状态词 / 已出现新建歌单 id；
+ * 失败：数值状态 >= 10（库文档明文）/ 失败类状态词 / success=false；
+ * 其余一律 pending，继续轮询。进行中状态一律 pending，哪怕带了歌单 id 占位；
+ * listid 为 0 是占位（任务进行中时服务端返回），不算新建歌单 id。
+ * 数量只取数值型字段，解析不到就不返回，调用方不得编造。
+ */
+function parseKugouImportTaskStatus(body: JsonObject, taskId: string): ParsedKugouImportStatus {
+  const task = findKugouImportTaskObject(body) ?? body;
+  const rawStatus = pickKugouFieldValue(task, ['status', 'state', 'taskStatus', 'task_status']);
+  const statusNum =
+    typeof rawStatus === 'number'
+      ? rawStatus
+      : typeof rawStatus === 'string' && /^\d+$/.test(rawStatus.trim())
+        ? Number(rawStatus.trim())
+        : undefined;
+  const statusWord =
+    typeof rawStatus === 'string' && statusNum === undefined ? rawStatus.toUpperCase() : undefined;
+  const status = statusNum !== undefined ? String(statusNum) : statusWord;
+  const message = pickString(task.msg, task.message, task.error_msg, task.info);
+  const playlistId =
+    extractKugouImportPlaylistId(task) ?? extractKugouTaskObjectPlaylistId(task, taskId);
+  // 库文档：状态 3=成功、>=10=失败、其余处理中（数值状态优先于状态词）
+  if (statusNum !== undefined) {
+    if (statusNum === 3) return { outcome: 'success', playlistId, message, status };
+    if (statusNum >= 10) return { outcome: 'failed', message, status };
+    return { outcome: 'pending', message, status };
+  }
+  if (
+    statusWord === 'FAILED' ||
+    statusWord === 'FAIL' ||
+    statusWord === 'ERROR' ||
+    task.success === false
+  ) {
+    return { outcome: 'failed', message, status };
+  }
+  // 明确的进行中状态：继续轮询，哪怕响应里带了歌单 id（占位或未建完）
+  if (
+    statusWord === 'IMPORTING' ||
+    statusWord === 'PROCESSING' ||
+    statusWord === 'PENDING' ||
+    statusWord === 'RUNNING' ||
+    statusWord === 'WAITING' ||
+    statusWord === 'IN_PROGRESS' ||
+    statusWord === 'QUEUED'
+  ) {
+    return { outcome: 'pending', message, status };
+  }
+  if (
+    statusWord === 'SUCCESS' ||
+    statusWord === 'FINISHED' ||
+    statusWord === 'COMPLETED' ||
+    statusWord === 'COMPLETE' ||
+    statusWord === 'DONE' ||
+    task.finished === true ||
+    playlistId !== undefined
+  ) {
+    return { outcome: 'success', playlistId, message, status };
+  }
+  return { outcome: 'pending', message, status };
+}
+
+interface ParsedKugouImportResult {
+  /** 本页导入成功的歌曲条目（原始对象，调用方再映射） */
+  songs: unknown[];
+  /** 本页未匹配的歌曲条目（原始对象） */
+  missed: unknown[];
+  /** 服务端给出的导入总数（有 total/count 字段时才有；分页多页时为全量总数） */
+  songCount?: number;
+  /** 服务端给出的未匹配总数（有对应字段时才有） */
+  missedCount?: number;
+  /** 服务端新建歌单的名字（有对应字段时才有，供改名决策） */
+  listName?: string;
+}
+
+/**
+ * query_task 响应防御性解析：歌曲/未匹配清单只在可识别的数组字段下才采纳，
+ * 总数只取数值型字段；结构对不上时返回空数组与 undefined，调用方不得编造。
+ * 字段名未经真机验证，候选键覆盖酷狗常见命名（songs/list/audios/items/tracks 与
+ * missed/miss/unmatched/failList），命中即用。
+ */
+function parseKugouImportResult(body: JsonObject): ParsedKugouImportResult {
+  const layers = kugouImportLayers(body);
+  const songKeys = ['songs', 'songList', 'song_list', 'list', 'audios', 'items', 'tracks'];
+  const missedKeys = [
+    'missed',
+    'miss',
+    'missList',
+    'miss_list',
+    'unmatched',
+    'unmatchedList',
+    'unmatched_list',
+    'failList',
+    'failed',
+  ];
+  let songs: unknown[] = [];
+  let missed: unknown[] = [];
+  let songCount: number | undefined;
+  let missedCount: number | undefined;
+  let listName: string | undefined;
+  for (const layer of layers) {
+    if (songs.length === 0) {
+      for (const key of songKeys) {
+        const arr = asArray(layer[key]);
+        if (arr.length > 0) {
+          songs = arr;
+          break;
+        }
+      }
+    }
+    if (missed.length === 0) {
+      for (const key of missedKeys) {
+        const arr = asArray(layer[key]);
+        if (arr.length > 0) {
+          missed = arr;
+          break;
+        }
+      }
+    }
+    if (songCount === undefined) {
+      const total = layer.total;
+      if (typeof total === 'number' && Number.isFinite(total)) songCount = total;
+    }
+    if (missedCount === undefined) {
+      const total = layer.missed_total ?? layer.missedCount ?? layer.miss_count;
+      if (typeof total === 'number' && Number.isFinite(total)) missedCount = total;
+    }
+    if (listName === undefined) {
+      listName = pickString(layer.listname, layer.list_name, layer.listName, layer.name);
+    }
+  }
+  return { songs, missed, songCount, missedCount, listName };
+}
+
+/**
+ * query_task 返回的歌曲条目 → 领域模型；无歌名的条目返回 undefined（调用方丢弃）。
+ * id 优先取 hash（与歌单歌曲映射一致，小写）；无 hash 时退为歌名——
+ * 仅用于对账标题/歌手归属，错配清理缺 fileId 时走 best-effort 失败路径。
+ */
+function mapKugouImportSong(item: unknown): PlatformSong | undefined {
+  const obj = asObject(item);
+  const hash = (
+    pickString(obj.hash, obj.file_hash, obj.song_hash, obj.audio_id, obj.id) ?? ''
+  ).toLowerCase();
+  const title = pickString(obj.songname, obj.audio_name, obj.name, obj.title);
+  if (!title) return undefined;
+  const artist = pickString(obj.singername, obj.author_name, obj.singer, obj.author) ?? '';
+  const album = pickString(obj.album_name, obj.albumname, obj.album);
+  return {
+    id: hash || title,
+    title,
+    artist,
+    ...(album !== undefined ? { album } : {}),
+  };
 }
 
 /** 酷狗音乐平台插件模块 */

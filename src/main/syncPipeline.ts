@@ -243,6 +243,12 @@ export interface RunSyncPipelineArgs {
    * 开启后先走服务端建单匹配，失败自动回落本地搜索匹配链路。
    */
   serverImport?: boolean;
+  /**
+   * 来源歌单分享链接（平台歌单 → 平台同步时由渲染层传入源歌单 webUrl）：
+   * 目标平台支持链接导入（如酷狗）时优先走链接导入，否则走元数据导入；
+   * 未传时行为与原来完全一致。
+   */
+  sourcePlaylistUrl?: string;
   /** 中断恢复：已创建的目标歌单，跳过匹配阶段直接续写剩余批次 */
   resumePlaylistId?: string;
   resumeAdded?: number;
@@ -287,6 +293,7 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
     reuseMatches,
     sourceLocalPlaylistId,
     serverImport,
+    sourcePlaylistUrl,
     resumePlaylistId,
     resumeAdded,
     resumeDetail,
@@ -311,17 +318,28 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
     supportsIsrcSearch: platform === 'spotify',
     searchSongs: (keyword, limit) =>
       withTimeout(adapter.searchSongs(credential, keyword, limit), SEARCH_TIMEOUT_MS),
-    // 服务端导入（可选能力）：仅实现该方法的平台提供（如网易云），其余平台不置，
-    // 引擎走现有本地搜索匹配链路；服务端导入后逐首对账用歌单歌曲拉取。
-    serverImport: adapter.importPlaylistFromMetadata
-      ? (name, queries, onPoll) =>
-          adapter.importPlaylistFromMetadata!(
-            credential,
-            name,
-            queries.map((q) => ({ name: q.title, artist: q.artist, album: q.album })),
-            { onPoll },
-          )
-      : undefined,
+    // 服务端导入（可选能力）：仅实现该方法的平台提供（如网易云元数据导入、
+    // 酷狗链接导入），其余平台不置，引擎走现有本地搜索匹配链路；
+    // 有来源歌单链接且目标支持链接导入时优先走链接导入（平台歌单 → 酷狗），
+    // 否则走元数据导入（网易云现状不变）；服务端导入后逐首对账用歌单歌曲拉取。
+    serverImport:
+      sourcePlaylistUrl && adapter.importPlaylistFromLink
+        ? (name, _queries, onPoll) =>
+            adapter.importPlaylistFromLink!(
+              credential,
+              sourcePlaylistUrl,
+              name,
+              { onPoll },
+            )
+        : adapter.importPlaylistFromMetadata
+          ? (name, queries, onPoll) =>
+              adapter.importPlaylistFromMetadata!(
+                credential,
+                name,
+                queries.map((q) => ({ name: q.title, artist: q.artist, album: q.album })),
+                { onPoll },
+              )
+          : undefined,
     listPlaylistSongs: (playlistId) => adapter.getPlaylistSongs(credential, playlistId),
     createPlaylist: (name) =>
       withTimeout(adapter.createPlaylist(credential, name), MUTATION_TIMEOUT_MS),

@@ -85,6 +85,26 @@ export interface PlatformAdapter {
   ): Promise<ServerImportResult>;
 
   /**
+   * 服务端链接导入歌单（可选）：平台服务端按外部歌单链接直接拉取建单，
+   * 返回新歌单 ID 与匹配情况。未实现的平台保持 undefined，调用方据此判断能力。
+   * 仅接受网易云 / QQ 音乐歌单链接（酷狗服务端只认这两家的链接），其余链接抛错，
+   * 调用方回落本地搜索匹配链路。上游任务为异步模型（建任务 → 轮询状态），
+   * 实现方须自行处理轮询与超时；响应结构未经真机验证，解析须防御性进行。
+   */
+  importPlaylistFromLink?(
+    credential: string,
+    sourceUrl: string,
+    playlistName: string,
+    options?: {
+      pollIntervalMs?: number;
+      timeoutMs?: number;
+      shouldAbort?: () => boolean;
+      /** 轮询进度回调：建任务后与每次查到状态后触发（只报已等待时间与上游原样文本） */
+      onPoll?: (info: ServerImportPollInfo) => void;
+    },
+  ): Promise<ServerImportResult>;
+
+  /**
    * OAuth 回调式网页登录准备（可选）：平台生成 PKCE 参数等一次性登录材料，
    * 返回授权页完整 URL 与回调地址。主进程据此打开登录窗口并在导航到
    * redirectUri 时提取授权码，再以授权码调用 webLoginSetup 换取完整凭证。
