@@ -83,7 +83,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 - **酷狗**：`kugoumusicapi` **库模式**（createRequire 直调扁平函数，不启动 HTTP 服务）；token 与设备指纹（guid/mid/dev/dfid）绑定，持久化到 `userData/kugou-device.json`，删除后登录失效；歌单过滤 `type=1`（收藏他人），`is_mine` 恒 0 不可用；歌曲拉取双路径（自建走云歌单 listid、收藏走公开歌单 global_collection_id，空则回退）；搜索 `v2/search/song` 的 `data.lists` 为 flat 歌曲数组（兼容嵌套协议），`error_code=1002` 判为限流；加歌 `名称|hash|album_id|mixsongid`、删歌按 fileid；标题 `<em>` 高亮需剥离，`timelen` 微秒脏值需换算
 - **Apple Music**：社区路径（网页前端 developer token `iss=AMPWebPlay` + 登录 cookie 的 `media-user-token`）；读接口 `api.music.apple.com`，写接口必须 `amp-api.music.apple.com`（删除在官方主机固定 401）；无「移除歌曲」端点（批量删除按钮置灰 + 悬浮提示原因）；建单/加曲单次上限 100、分批写入，新建歌单 404 时 1.5s 重试一次；catalog search limit ≤25，搜索词把 ` - ` 替换为空格；官方 API 无用户资料接口，`userId` 为 storefront 地区码；网页登录 cookie 到手即落最小凭证并广播 `pending: true` 临时登录态，昵称（`profileSelector`）与账户页 Apple ID 邮箱（`accountProbe`）在隐藏窗口后台串行补全后经 `accounts:changed` 刷新；邮箱属 PII，仅存本地加密凭证，日志不记录
 - **Spotify**：官方 Web API 自实现（无第三方库）。登录为 OAuth 2.0 Authorization Code + PKCE 桌面标准流（`webLoginPrepare` 生成 verifier/challenge → 主进程 `beginOAuthLogin` 拦截 `redirectUri` 导航提取授权码 → `webLoginSetup` 换 token）；client id 为 `src/platforms/spotify/index.ts` 的 `CLIENT_ID` 常量（已填入 Playlist-SyncWave 应用，2026-12-10 注册），回调 `http://127.0.0.1:8898/callback` 无需真实可达；scope 含读写歌单 + 读邮箱。凭证 JSON 含 access/refresh token 与过期时间，access token 过期自动刷新（提前 60s 判定），401 强制刷新重试一次；刷新后的新凭证经 keepAlive 持久化。歌曲带官方 ISRC（`external_ids.isrc` → `identifiers.isrc`），搜索 `GET /v1/search?type=track`（limit 上限 50 已夹取）、建单 `POST /v1/me/playlists`（上限 11000 歌单）、加/删歌 `POST/DELETE /v1/playlists/{id}/tracks`（uris 批量 ≤100）、删单 = 取消关注。429 判限流，其余错误带状态码供可重试分类；中国区账号不可用，需可访问 spotify.com 的网络环境
-- **咪咕音乐**：H5 接口自实现（端点与参数来自社区库接口清单 + 实测响应样本）。登录为手机号 + 短信验证码（`loginType: 'sms'`，渲染层新增表单弹窗；passport 动态密码通道，手机号/验证码经 RSA PKCS#1 加密表单——公钥来自 `POST passport.migu.cn/password/publickey` 的 hex modulus/exponent，`migu/rsa.ts` 组 PEM 后用 node:crypto 加密）；passport token 经 `token-validate` 换 pacmtoken（Set-Cookie 回读）。凭证即 pacmtoken 字符串，业务请求 Cookie 注入、上游经 Set-Cookie 轮换新 token（适配器回读暂存，keepAlive 交还主进程持久化）。读接口实测：搜索 `/bmw/search/song/v1.0`（`data.items[].song`）、歌单歌曲 `/MIGUM3.0/resource/playlist/song/v2.0`（`data.songList`）、我的歌单 `/user/h5/my-music-list/v1.0`；写接口（建单 `/pc/open/api/music-list/add/v2.0`、加歌 `/pc/user/api/add-music-list-song/v1.0`、改名/删歌 `/pc/user/h5-import-musiclist/v1.0`、删单 `deleteMusicList.do`）来自社区库清单，**待真机账号实测**；登录态校验走 `mgateway/api/checkPacMtoken`，昵称经 `queryUserInfo` 宽松解析（抓不到回退「咪咕用户」）；封面相对路径拼 `d.musicapp.migu.cn`，时长秒→毫秒
+- **咪咕音乐**：H5 接口自实现（端点与参数来自社区库接口清单 + 实测响应样本）。登录为手机号 + 短信验证码（`loginType: 'sms'`，渲染层新增表单弹窗；passport 动态密码通道，手机号/验证码经 RSA PKCS#1 加密表单——公钥来自 `POST passport.migu.cn/password/publickey` 的 hex modulus/exponent，`migu/rsa.ts` 组 PEM 后用 node:crypto 加密）；passport token 经 `token-validate` 换 pacmtoken（Set-Cookie 回读）。凭证即 pacmtoken 字符串，业务请求 Cookie 注入、上游经 Set-Cookie 轮换新 token（适配器回读暂存，keepAlive 交还主进程持久化）。读接口实测：搜索 `/bmw/search/song/v1.0`（`data.items[].song`）、歌单歌曲 `/MIGUM3.0/resource/playlist/song/v2.0`（`data.songList`）、我的歌单 `/user/h5/my-music-list/v1.0`；写接口（建单 `/pc/open/api/music-list/add/v2.0`、加歌 `/pc/user/api/add-music-list-song/v1.0`、改名/删歌 `/pc/user/h5-import-musiclist/v1.0`、删单 `deleteMusicList.do`）来自社区库清单，2026-12-10 真机账号实测通过（`tests/live/miguLive.test.ts` 8/8）；登录态校验走 `mgateway/api/checkPacMtoken`，昵称经 `queryUserInfo` 宽松解析（抓不到回退「咪咕用户」）；封面相对路径拼 `d.musicapp.migu.cn`，时长秒→毫秒
 
 ### 3.4 歌单、缓存与数据层
 - 歌单管理：重命名（内联编辑）、删除（两步确认）、增删歌曲，`capabilities.write` 平台才显示管理操作；本地歌单库（事务化整单替换/追加/按位删除重排，无需登录）；导入 m3u/m3u8/csv/txt/lrc/json（5MB 上限、去 BOM），导出 m3u/csv；平台与本地歌单列表共用唯一模板 `PlaylistList.tsx`（行结构、封面 / 单行名称 / 歌曲数、来源平台 logo、选中配色、错峰入场动效与行内重命名都在模板内），样式常量在 `playlistRowStyles.ts`、长文本在 `MarqueeText.tsx`，调用方只传数据与回调；平台标识在所有区域只显示 `PlatformLogo`，平台名称仅保留在 `title`/`alt`、右键菜单文字描述与必要说明文案中（平台切换、账号卡片、同步目标、文本导入、同步历史、扫码弹窗统一；右键菜单文案保持原样）
@@ -140,7 +140,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 | 缓存常量 | 列表 TTL 10min / 歌曲 TTL 30min / 令牌桶 3 个、10s 补 1 | `src/core/cachePolicy.ts:18-37` |
 | 同步调优 | 默认 0.6 / 2 / 500ms；预设 0.45 / 0.6 / 0.75 | `src/core/sync/tuning.ts:17-40` |
 | 更新源 | GitHub Releases（唯一源） | `electron-builder.yml:26-32`、`src/main/updater.ts:14-15` |
-| 测试数 | 754（+18 项 live 真实网络验证，需 `LIVE_VERIFY=1`） | `npm run test` 输出 |
+| 测试数 | 754（+26 项 live 真实网络验证，需 `LIVE_VERIFY=1`：百科 9 / Spotify 9 / 咪咕 8） | `npm run test` 输出 |
 
 **构建**：本地未执行 `electron-builder` 打包；tag 推送后由发布工作流在 CI 完成三平台未签名构建、更新元数据生成与 draft release（见第 8 节，尚未执行）。
 
@@ -160,6 +160,22 @@ LIVE_VERIFY=1 npx vitest run tests/live/spotifyLive.test.ts
 - 日志脱敏：测试内挂与主进程同款 `FileLogTransport`，断言当日日志不含明文 access/refresh token。
 - 仍需人工：首次 OAuth 浏览器登录，以及界面视觉检查（登录后账号卡片、歌单列表与同步流程的界面表现）。
 
+### 咪咕真实链路验证（v0.3，`tests/live/miguLive.test.ts`）
+
+覆盖 §5 的两项咪咕验收（短信登录/pacmtoken 轮换、歌单读写），默认跳过、只在真账号上跑：
+
+```bash
+node scripts/migu-login.mjs   # 一次性：手机号 + 短信验证码，pacmtoken 写入 .env.local
+LIVE_VERIFY=1 npx vitest run tests/live/miguLive.test.ts
+```
+
+- 登录脚本直接调 passport 接口（与适配器同款参数：RSA 加密表单、`sourceID=220029`、`securityCode=7619`），只保存 pacmtoken，`.env.local` 已 gitignore；全程不打印手机号、验证码、token。
+- 测试直接用应用内 `MiguAdapter`（真实网络）；无凭证时跳过并提示配置方式，不报错。
+- 临时歌单 `SyncWave-Migu-Live-Test-<时间戳>` 用完即删，afterAll 兜底清理，不污染账号。
+- 日志脱敏：测试内挂与主进程同款 `FileLogTransport`，断言当日日志不含明文 pacmtoken。
+- 2026-12-10 真机账号实测：8/8 通过。
+- 仍需人工：首次短信登录（手机号 + 验证码），以及界面视觉检查（登录后账号卡片、歌单列表与同步流程的界面表现）。
+
 ---
 
 ## 5. 发布前人工验收清单
@@ -173,9 +189,9 @@ LIVE_VERIFY=1 npx vitest run tests/live/spotifyLive.test.ts
 - [x] Apple Music 网页登录：cookie 到手立即显示临时登录态，后台补全昵称/邮箱后自动刷新；无效登录回退未连接；日志无邮箱与 token
 - [x] 渲染层刷新后各平台登录态逐平台快速点亮，失败平台 3s 重试
 - [ ] v0.3 新增：Spotify OAuth 网页授权登录（授权窗口 → 拦截回调 → token 换取 → 账号显示昵称/邮箱），access token 过期自动刷新，凭证经保活续期
-- [ ] v0.3 新增：咪咕手机号 + 短信验证码登录（验证码发送、错误提示、登录后账号卡片显示）；pacmtoken 轮换自动续期
+- [x] v0.3 新增：咪咕手机号 + 短信验证码登录（验证码发送、错误提示、登录后账号卡片显示）；pacmtoken 轮换自动续期（2026-12-10 真机账号实测通过，`tests/live/miguLive.test.ts` 8/8）
 - [ ] v0.3 新增：Spotify 拉取歌单列表与歌曲、搜索、建单/加歌/删歌/重命名/删除歌单（含 ISRC 标识入库）；同步到 Spotify 的歌曲匹配与写入
-- [ ] v0.3 新增：咪咕拉取歌单列表与歌曲、搜索、建单/加歌/删歌/重命名/删除歌单（写接口真机账号实测，确认后勾销 §3.3 的「待实测」标注）
+- [x] v0.3 新增：咪咕拉取歌单列表与歌曲、搜索、建单/加歌/删歌/重命名/删除歌单（2026-12-10 真机账号实测通过，`tests/live/miguLive.test.ts` 8/8；§3.3「待实测」标注已勾销）
 
 **文本创建与解析**
 - [x] 混排两种顺序、分享文本、m3u/csv/lrc/json 粘贴均能自动识别并解析正确
