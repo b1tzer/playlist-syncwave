@@ -1,4 +1,5 @@
 import { app } from 'electron';
+import { mkdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 
 /**
@@ -8,11 +9,15 @@ import { isAbsolute, join, resolve } from 'node:path';
 export function configureUserDataPath(): void {
   const override = process.env.PLAYLIST_USER_DATA_DIR;
   if (override) {
-    app.setPath('userData', isAbsolute(override) ? override : resolve(override));
+    const userData = isAbsolute(override) ? override : resolve(override);
+    app.setPath('userData', userData);
+    mkdirSync(userData, { recursive: true });
     return;
   }
   if (!app.isPackaged) {
-    app.setPath('userData', join(app.getPath('userData'), 'dev'));
+    const userData = join(app.getPath('userData'), 'dev');
+    app.setPath('userData', userData);
+    mkdirSync(userData, { recursive: true });
   }
 }
 
