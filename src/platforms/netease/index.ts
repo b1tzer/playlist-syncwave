@@ -633,7 +633,7 @@ export class NeteaseAdapter extends BasePlatformAdapter {
     cookie: string,
     playlistId: string,
   ): Promise<PlatformSong[] | undefined> {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       try {
         return await this.fetchPlaylistSongs(cookie, playlistId);
       } catch (e) {
@@ -642,7 +642,7 @@ export class NeteaseAdapter extends BasePlatformAdapter {
           attempt: attempt + 1,
           message: e instanceof Error ? e.message : String(e),
         });
-        if (attempt < 2) await sleep(2000);
+        if (attempt < 4) await sleep(2000);
       }
     }
     return undefined;

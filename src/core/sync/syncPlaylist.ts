@@ -796,11 +796,35 @@ export function playlistConflictReport(
 export function reconcileServerImport(
   queries: MatchQuery[],
   songs: PlatformSong[],
-): { items: SyncItemResult[]; failed: SyncFailedItem[] } {
+): { items: SyncItemResult[]; failed: SyncFailedItem[]; skippedDuplicate: number } {
   const remaining = [...songs];
   const items: SyncItemResult[] = [];
   const failed: SyncFailedItem[] = [];
+  const matchedQueries: MatchQuery[] = [];
+  let skippedDuplicate = 0;
   queries.forEach((query, index) => {
+    // 输入清单内的重复条目：服务端会去重，只写一次。已匹配过相同歌名+歌手时
+    // 记为 skipped（不进 failed），否则用户会看到“已导入的歌被报未匹配”。
+    if (
+      matchedQueries.some(
+        (prev) =>
+          normalize(prev.title) === normalize(query.title) &&
+          (normalize(prev.artist ?? '') === '' ||
+            normalize(query.artist ?? '') === '' ||
+            normalize(prev.artist ?? '').includes(normalize(query.artist ?? '')) ||
+            normalize(query.artist ?? '').includes(normalize(prev.artist ?? ''))),
+      )
+    ) {
+      skippedDuplicate += 1;
+      items.push({
+        index,
+        query,
+        status: 'skipped',
+        reason: 'skipped',
+        message: `重复歌曲：本次已导入，不再重复添加`,
+      });
+      return;
+    }
     const hitIdx = remaining.findIndex((song) => {
       if (normalize(song.title) !== normalize(query.title)) return false;
       const songArtist = normalize(song.artist ?? '');
@@ -819,6 +843,7 @@ export function reconcileServerImport(
       return;
     }
     const [song] = remaining.splice(hitIdx, 1) as [PlatformSong];
+    matchedQueries.push(query);
     items.push({
       index,
       query,
@@ -827,7 +852,7 @@ export function reconcileServerImport(
       matchedSong: { title: song.title, artist: song.artist, album: song.album },
     });
   });
-  return { items, failed };
+  return { items, failed, skippedDuplicate };
 }
 
 /**
@@ -859,7 +884,7 @@ export async function runServerImport(
   // 对账：服务端返回的清单优先；缺失时拉取目标歌单（最多 3 次，服务端可能有延迟）
   let songs = result.songs;
   if (!songs && target.listPlaylistSongs) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       try {
         songs = await target.listPlaylistSongs(playlistId);
         break;
@@ -869,7 +894,7 @@ export async function runServerImport(
           attempt: attempt + 1,
           message: errorMessage(e),
         });
-        if (attempt < 2) await sleep(1000);
+        if (attempt < 4) await sleep(2000);
       }
       if (options.signal?.aborted) {
         throw new SyncAbortedError({
@@ -886,10 +911,12 @@ export async function runServerImport(
 
   let items: SyncItemResult[];
   let failed: SyncFailedItem[];
+  let skippedDuplicate = 0;
   if (songs) {
     const reconciled = reconcileServerImport(queries, songs);
     items = reconciled.items;
     failed = reconciled.failed;
+    skippedDuplicate = reconciled.skippedDuplicate;
     const reconciledMatched = items.filter((it) => it.status === 'matched').length;
     if (result.matchedCount !== undefined && reconciledMatched !== result.matchedCount) {
       log.warn('server-import.count-mismatch', '服务端导入对账数量与上游计数不一致，以歌单实际内容为准', {
@@ -946,6 +973,7 @@ export async function runServerImport(
     items,
     serverImport: 'server',
     ...(result.renamed !== undefined ? { serverImportRenamed: result.renamed } : {}),
+    ...(skippedDuplicate > 0 ? { skippedDuplicate } : {}),
   };
 }
 

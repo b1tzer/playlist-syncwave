@@ -614,6 +614,11 @@ export default function TextCreator() {
           {report.serverImport === 'server' && (
             <p className="text-on-surface-variant">{t('textCreator.serverImportDone')}</p>
           )}
+          {report.serverImport === 'server' && (report.skippedDuplicate ?? 0) > 0 && (
+            <p className="text-on-surface-variant">
+              {t('textCreator.serverImportDuplicates', { count: report.skippedDuplicate ?? 0 })}
+            </p>
+          )}
           {report.serverImport === 'server' && report.serverImportRenamed === false && (
             <p className="text-tertiary">{t('textCreator.serverImportRenameFailed')}</p>
           )}

@@ -201,6 +201,11 @@ export interface SyncReport {
    * true 已改名为用户要的名字；false 改名失败，歌单实际为服务端默认名。
    */
   serverImportRenamed?: boolean;
+  /**
+   * 服务端导入时输入清单内重复、服务端去重后未重复写入的歌曲数
+   * （对应明细 status=skipped；仅 serverImport='server' 且完成对账时存在）。
+   */
+  skippedDuplicate?: number;
 }
 
 /** 同步执行检查点：供主进程定期持久化，中断后恢复执行所需的最小状态 */
