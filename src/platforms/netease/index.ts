@@ -396,7 +396,11 @@ export class NeteaseAdapter extends BasePlatformAdapter {
 
   protected async doCreatePlaylist(cookie: string, name: string): Promise<string> {
     const res = asObject(
-      await this.callNcm(this.api.playlist_create!, { name, privacy: '0', cookie }),
+      await this.callNcm(this.api.playlist_create!, {
+        name: truncatePlaylistName(name),
+        privacy: '0',
+        cookie,
+      }),
     );
     const playlist = asObject(asObject(res.body).playlist);
     return pickString(playlist.id, asObject(res.body).id) ?? '';
@@ -412,7 +416,11 @@ export class NeteaseAdapter extends BasePlatformAdapter {
     name: string,
   ): Promise<void> {
     const res = asObject(
-      await this.callNcm(this.api.playlist_name_update!, { id: playlistId, name, cookie }),
+      await this.callNcm(this.api.playlist_name_update!, {
+        id: playlistId,
+        name: truncatePlaylistName(name),
+        cookie,
+      }),
     );
     assertOk(asObject(res.body), '重命名歌单');
   }
@@ -851,6 +859,34 @@ function parseImportTaskStatus(body: JsonObject, taskId: string): ParsedImportSt
     return { outcome: 'success', playlistId, matchedCount, unmatchedCount, message, status, taskProcess };
   }
   return { outcome: 'pending', message, status, taskProcess };
+}
+
+/**
+ * 网易云歌单名上限 40 字数（ASCII 计 1，全角/CJK 计 2；超限建单/改名返回
+ * 400“标题字数异常，请修改”——真机实测：40 字 ASCII 与 20 字中文可过，41 字 ASCII 与
+ * 21 字中文被拒）。建单/改名前先截到上限，宁可名字稍短也不让整单失败。
+ */
+const PLAYLIST_NAME_MAX_UNITS = 40;
+
+function playlistNameUnits(name: string): number {
+  let units = 0;
+  for (const ch of name) {
+    units += (ch.codePointAt(0) ?? 0) > 0xff ? 2 : 1;
+  }
+  return units;
+}
+
+function truncatePlaylistName(name: string): string {
+  if (playlistNameUnits(name) <= PLAYLIST_NAME_MAX_UNITS) return name;
+  let units = 0;
+  let out = '';
+  for (const ch of name) {
+    const w = (ch.codePointAt(0) ?? 0) > 0xff ? 2 : 1;
+    if (units + w > PLAYLIST_NAME_MAX_UNITS) break;
+    units += w;
+    out += ch;
+  }
+  return out;
 }
 
 /** 写操作响应校验：code 非 200 抛出带原因的平台错误 */

@@ -283,6 +283,120 @@ describe('runServerImport — 服务端导入执行', () => {
     expect(report.status).toBe('done');
     expect(report.serverImportRemoveFailed).toBe(true);
   });
+
+  it('本地搜索补齐：服务端漏掉的真歌被搜回并写入，失败清单随之缩小', async () => {
+    const addSongs = vi.fn(async () => {});
+    const target = makeTarget({
+      serverImport: vi.fn(async () => ({
+        playlistId: 'p1',
+        matchedCount: 1,
+        songs: [song('1', '晴天', '周杰伦')],
+      })),
+      searchSongs: vi.fn(async (keyword: string) =>
+        keyword.includes('稻香') ? [song('2', '稻香', '周杰伦')] : [],
+      ),
+      addSongs,
+    });
+    const report = await runServerImport(queries, '我的歌单', target);
+    expect(addSongs).toHaveBeenCalledWith('p1', ['2']);
+    expect(report.added).toBe(2);
+    expect(report.failed).toEqual([]);
+    expect(report.serverImportSupplemented).toBe(1);
+    expect(report.items.map((i) => i.status)).toEqual(['matched', 'matched']);
+    expect(report.items[1].message).toBe('本地搜索补齐');
+  });
+
+  it('本地搜索补齐：编造的歌搜不到，仍留在失败清单，不多写歌', async () => {
+    const addSongs = vi.fn(async () => {});
+    const target = makeTarget({
+      serverImport: vi.fn(async () => ({
+        playlistId: 'p1',
+        matchedCount: 1,
+        songs: [song('1', '晴天', '周杰伦')],
+      })),
+      searchSongs: vi.fn(async () => []),
+      addSongs,
+    });
+    const report = await runServerImport(
+      [{ title: '晴天', artist: '周杰伦' }, { title: '根本不存在的歌名', artist: '虚构艺人' }],
+      '我的歌单',
+      target,
+    );
+    expect(addSongs).not.toHaveBeenCalled();
+    expect(report.added).toBe(1);
+    expect(report.failed).toHaveLength(1);
+    expect(report.serverImportSupplemented).toBeUndefined();
+  });
+
+  it('本地搜索补齐：补到的歌已在歌单里，不再重复写入，记 skipped', async () => {
+    const addSongs = vi.fn(async () => {});
+    const target = makeTarget({
+      serverImport: vi.fn(async () => ({
+        playlistId: 'p1',
+        matchedCount: 1,
+        songs: [song('1', '晴天', '周杰伦')],
+      })),
+      searchSongs: vi.fn(async (keyword: string) =>
+        keyword.includes('晴天') ? [song('1', '晴天', '周杰伦')] : [],
+      ),
+      addSongs,
+    });
+    const report = await runServerImport(
+      [{ title: '晴天', artist: '周杰伦' }, { title: '晴天', artist: '周杰伦（翻唱）' }],
+      '我的歌单',
+      target,
+    );
+    expect(addSongs).not.toHaveBeenCalled();
+    expect(report.added).toBe(1);
+    expect(report.failed).toEqual([]);
+    expect(report.skippedDuplicate).toBe(1);
+    expect(report.items.map((i) => i.status)).toEqual(['matched', 'skipped']);
+  });
+
+  it('本地搜索补齐写入失败：补到的歌恢复成失败，不影响已建成歌单', async () => {
+    const target = makeTarget({
+      serverImport: vi.fn(async () => ({
+        playlistId: 'p1',
+        matchedCount: 1,
+        songs: [song('1', '晴天', '周杰伦')],
+      })),
+      searchSongs: vi.fn(async (keyword: string) =>
+        keyword.includes('稻香') ? [song('2', '稻香', '周杰伦')] : [],
+      ),
+      addSongs: vi.fn(async () => {
+        throw new Error('写入失败');
+      }),
+    });
+    const report = await runServerImport(queries, '我的歌单', target);
+    expect(report.status).toBe('done');
+    expect(report.added).toBe(1);
+    expect(report.failed).toHaveLength(1);
+    expect(report.failed[0].query.title).toBe('稻香');
+    expect(report.serverImportSupplemented).toBeUndefined();
+  });
+
+  it('补齐阶段用户停止：以服务端导入已完成的部分上报停止', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const target = makeTarget({
+      serverImport: vi.fn(async () => ({
+        playlistId: 'p1',
+        matchedCount: 1,
+        songs: [song('1', '晴天', '周杰伦')],
+      })),
+      searchSongs: vi.fn(async () => []),
+    });
+    let caught: unknown;
+    try {
+      await runServerImport(queries, '我的歌单', target, { signal: controller.signal });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(SyncAbortedError);
+    const aborted = caught as SyncAbortedError;
+    expect(aborted.partial.playlistId).toBe('p1');
+    expect(aborted.partial.items.map((i) => i.status)).toEqual(['matched', 'failed']);
+  });
 });
 
 describe('syncWithOptionalServerImport — 服务端优先、失败回落', () => {

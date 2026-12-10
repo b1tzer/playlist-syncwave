@@ -925,6 +925,7 @@ export async function runServerImport(
   let skippedDuplicate = 0;
   let removedMismatch = 0;
   let removeFailed = false;
+  let supplemented = 0;
   if (songs) {
     const reconciled = reconcileServerImport(queries, songs);
     items = reconciled.items;
@@ -962,6 +963,92 @@ export async function runServerImport(
             message: errorMessage(e),
           });
         }
+      }
+    }
+    // 本地搜索补齐：服务端未匹配的歌，再走一次本地搜索匹配——只补失败的那几首，
+    // 不是整单重搜：既绕过了 405 风控的大头，又能捞回服务端漏掉的真歌；
+    // 编造的歌本地也找不到，仍留在 failed 里；歧义候选不自动选，仍算失败；
+    // 已在歌单里的匹配结果不再重复写入，记 skipped。
+    if (failed.length > 0) {
+      const failedItems = items.filter((it) => it.status === 'failed');
+      let supplementPlan: SyncPlan;
+      try {
+        supplementPlan = await planSync(
+          failed.map((f) => f.query),
+          target,
+          // 补齐是收尾小批量：不接界面逐首进度（下标是失败子集，会错位），
+          // 只保留阈值/限速/重试与停止信号。
+          { ...options, onStep: undefined, onProgress: undefined, onCheckpoint: undefined },
+        );
+      } catch (e) {
+        if (e instanceof SyncAbortedError) {
+          // 用户在补齐阶段停止：以服务端导入已完成的部分为准上报停止，不再继续
+          throw new SyncAbortedError({
+            items,
+            failed,
+            total: queries.length,
+            matched: items.filter((it) => it.status === 'matched').length,
+            added: items.filter((it) => it.status === 'matched').length,
+            playlistId,
+          });
+        }
+        throw e;
+      }
+      // 清理后歌单实际内容：回读清单减去已删错配
+      const inPlaylist = new Set(
+        songs
+          .map((s) => s.id)
+          .filter((id) => id !== '' && !reconciled.leftoverSongIds.includes(id)),
+      );
+      const rescued: Array<{ item: SyncItemResult; songId: string }> = [];
+      const resolvedFromFailed = new Set<MatchQuery>();
+      supplementPlan.items.forEach((suppItem, j) => {
+        const original = failedItems[j];
+        if (!original || suppItem.status !== 'matched' || !suppItem.songId) return;
+        if (inPlaylist.has(suppItem.songId)) {
+          original.status = 'skipped';
+          original.reason = 'skipped';
+          original.message = '重复歌曲：本次已导入，不再重复添加';
+          skippedDuplicate += 1;
+          resolvedFromFailed.add(original.query);
+          return;
+        }
+        original.status = 'matched';
+        original.songId = suppItem.songId;
+        original.matchedSong = suppItem.matchedSong;
+        original.message = '本地搜索补齐';
+        rescued.push({ item: original, songId: suppItem.songId });
+      });
+      if (rescued.length > 0) {
+        const songIds = rescued.map((r) => r.songId);
+        try {
+          const batchSize = options.batchSize ?? 500;
+          for (let i = 0; i < songIds.length; i += batchSize) {
+            await target.addSongs(playlistId, songIds.slice(i, i + batchSize));
+          }
+          supplemented = rescued.length;
+          for (const r of rescued) resolvedFromFailed.add(r.item.query);
+          log.info('server-import.supplemented', '本地搜索补齐服务端未匹配歌曲', {
+            playlistId,
+            count: supplemented,
+          });
+        } catch (e) {
+          // 补齐写入失败：已改好的明细恢复成失败，不影响已建成歌单
+          for (const r of rescued) {
+            r.item.status = 'failed';
+            r.item.reason = 'no-match';
+            r.item.songId = undefined;
+            r.item.matchedSong = undefined;
+            r.item.message = `服务端未匹配：${r.item.query.title}${r.item.query.artist ? ` - ${r.item.query.artist}` : ''}`;
+          }
+          log.warn('server-import.supplement-failed', '本地搜索补齐写入失败，未匹配歌曲仍记失败', {
+            playlistId,
+            message: errorMessage(e),
+          });
+        }
+      }
+      if (resolvedFromFailed.size > 0) {
+        failed = failed.filter((f) => !resolvedFromFailed.has(f.query));
       }
     }
   } else {
@@ -1015,6 +1102,7 @@ export async function runServerImport(
     ...(skippedDuplicate > 0 ? { skippedDuplicate } : {}),
     ...(removedMismatch > 0 ? { serverImportRemovedMismatch: removedMismatch } : {}),
     ...(removeFailed ? { serverImportRemoveFailed: true } : {}),
+    ...(supplemented > 0 ? { serverImportSupplemented: supplemented } : {}),
   };
 }
 

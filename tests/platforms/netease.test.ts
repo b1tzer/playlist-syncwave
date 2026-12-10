@@ -322,6 +322,27 @@ describe('NeteaseAdapter — 映射契约', () => {
     expect(await new NeteaseAdapter(api).createPlaylist('c', '新歌单')).toBe('99');
   });
 
+  it('歌单名超限截断：41 字 ASCII 与 21 字中文建单/改名前截到 40 字数', async () => {
+    const createFn = vi.fn(async () => ({ body: { playlist: { id: 99 } } }));
+    const renameFn = vi.fn(async () => ({ body: { code: 200 } }));
+    const api = makeApi({ playlist_create: createFn, playlist_name_update: renameFn });
+    const adapter = new NeteaseAdapter(api);
+    await adapter.createPlaylist('c', 'A'.repeat(41));
+    expect(createFn).toHaveBeenCalledWith({
+      name: 'A'.repeat(40),
+      privacy: '0',
+      cookie: 'c',
+    });
+    await adapter.createPlaylist('c', '测'.repeat(21));
+    expect(createFn).toHaveBeenCalledWith({
+      name: '测'.repeat(20),
+      privacy: '0',
+      cookie: 'c',
+    });
+    await adapter.renamePlaylist('c', '99', 'B'.repeat(45));
+    expect(renameFn).toHaveBeenCalledWith({ id: '99', name: 'B'.repeat(40), cookie: 'c' });
+  });
+
   it('创建歌单失败：抛出异常', async () => {
     const api = makeApi({ playlist_create: async () => ({ body: {} }) });
     await expect(new NeteaseAdapter(api).createPlaylist('c', 'x')).rejects.toThrow();

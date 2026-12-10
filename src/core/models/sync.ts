@@ -217,6 +217,11 @@ export interface SyncReport {
    */
   serverImportRemovedMismatch?: number;
   /**
+   * 服务端导入后本地搜索补齐的歌曲数（服务端未匹配、本地搜索找到的；
+   * 仅 serverImport='server' 且补齐 > 0 时存在）。
+   */
+  serverImportSupplemented?: number;
+  /**
    * 服务端导入后清理错配歌曲失败（尝试过但未成功，或目标平台不支持移除；
    * 仅清理未成功时存在，歌单里可能仍有错配歌曲，请手动检查）。
    */

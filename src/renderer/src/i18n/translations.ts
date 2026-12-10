@@ -57,6 +57,7 @@ const zhCN = {
   'textCreator.serverImportRemovedMismatch': '已删掉 {count} 首服务端错配的歌曲',
   'textCreator.serverImportRemoveFailed':
     '服务端错配的歌曲未能自动删除，请在网易云客户端手动检查歌单',
+  'textCreator.serverImportSupplemented': '另有 {count} 首经本地搜索补齐',
   'textCreator.serverImportPolling': '服务端导入进行中，已等待 {seconds} 秒…',
   'textCreator.serverImportPollingProcess': '{process}（已等待 {seconds} 秒）',
   'textCreator.serverImportRenameFailed':
@@ -437,6 +438,8 @@ const enUS: Record<TranslationKey, string> = {
     'Removed {count} song(s) the server mismatched',
   'textCreator.serverImportRemoveFailed':
     'Mismatched songs could not be removed automatically — please check the playlist in the NetEase client',
+  'textCreator.serverImportSupplemented':
+    'Supplemented {count} song(s) via local search',
   'textCreator.serverImportPolling': 'Server-side import in progress, waited {seconds}s…',
   'textCreator.serverImportPollingProcess': '{process} (waited {seconds}s)',
   'textCreator.serverImportRenameFailed':
