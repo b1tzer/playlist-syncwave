@@ -327,6 +327,13 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
       withTimeout(adapter.createPlaylist(credential, name), MUTATION_TIMEOUT_MS),
     addSongs: (playlistId, songIds) =>
       withTimeout(adapter.addSongsToPlaylist(credential, playlistId, songIds), MUTATION_TIMEOUT_MS),
+    // 服务端导入后清理错配歌曲用：未实现移除能力的平台调用时会抛「不支持」，
+    // 引擎按 best-effort 处理（记 warn、报告标记，不影响任务）。
+    removeSongs: (playlistId, songIds) =>
+      withTimeout(
+        adapter.removeSongsFromPlaylist(credential, playlistId, songIds),
+        MUTATION_TIMEOUT_MS,
+      ),
     // 同名检测：目标平台歌单列表（登录态校验失败时降级为空列表，检测失败不阻塞建单兜底）
     listPlaylists: async () => {
       try {

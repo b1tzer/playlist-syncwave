@@ -619,6 +619,17 @@ export default function TextCreator() {
               {t('textCreator.serverImportDuplicates', { count: report.skippedDuplicate ?? 0 })}
             </p>
           )}
+          {report.serverImport === 'server' &&
+            (report.serverImportRemovedMismatch ?? 0) > 0 && (
+              <p className="text-on-surface-variant">
+                {t('textCreator.serverImportRemovedMismatch', {
+                  count: report.serverImportRemovedMismatch ?? 0,
+                })}
+              </p>
+            )}
+          {report.serverImport === 'server' && report.serverImportRemoveFailed && (
+            <p className="text-tertiary">{t('textCreator.serverImportRemoveFailed')}</p>
+          )}
           {report.serverImport === 'server' && report.serverImportRenamed === false && (
             <p className="text-tertiary">{t('textCreator.serverImportRenameFailed')}</p>
           )}

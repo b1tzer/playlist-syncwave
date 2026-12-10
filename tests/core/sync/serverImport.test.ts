@@ -50,7 +50,7 @@ describe('reconcileServerImport — 服务端导入逐首对账', () => {
   });
 
   it('同一平台歌曲只消费一次：重复输入第二首记 skipped，不进 failed', () => {
-    const { items, failed, skippedDuplicate } = reconcileServerImport(
+    const { items, failed, skippedDuplicate, leftoverSongIds } = reconcileServerImport(
       [
         { title: '晴天', artist: '周杰伦' },
         { title: '晴天', artist: '周杰伦' },
@@ -60,7 +60,19 @@ describe('reconcileServerImport — 服务端导入逐首对账', () => {
     expect(items.map((i) => i.status)).toEqual(['matched', 'skipped']);
     expect(failed).toEqual([]);
     expect(skippedDuplicate).toBe(1);
+    expect(leftoverSongIds).toEqual([]);
     expect(items[1].message).toContain('重复');
+  });
+
+  it('歌单里未被任何输入命中的歌曲记为 leftover，供清理错配用', () => {
+    const { items, failed, leftoverSongIds } = reconcileServerImport(queries, [
+      song('1', '晴天', '周杰伦'),
+      song('2', '稻香', '周杰伦'),
+      song('9', '不存在的存在', 'G.E.M.邓紫棋'),
+    ]);
+    expect(items.map((i) => i.status)).toEqual(['matched', 'matched']);
+    expect(failed).toEqual([]);
+    expect(leftoverSongIds).toEqual(['9']);
   });
 
   it('重复与真实缺失分开记：重复记 skipped，缺失记 no-match', () => {
@@ -218,6 +230,58 @@ describe('runServerImport — 服务端导入执行', () => {
     expect(report.failed).toHaveLength(1);
     expect(report.failed[0].query.title).toBe('稻香');
     expect(report.items.map((i) => i.status)).toEqual(['matched', 'skipped', 'failed']);
+  });
+
+  it('服务端错配歌曲：对账后自动删掉，报告记 removed 数量', async () => {
+    const removeSongs = vi.fn(async () => {});
+    const target = makeTarget({
+      serverImport: vi.fn(async () => ({
+        playlistId: 'p1',
+        matchedCount: 2,
+        songs: [
+          song('1', '晴天', '周杰伦'),
+          song('2', '稻香', '周杰伦'),
+          song('9', '不存在的存在', 'G.E.M.邓紫棋'),
+        ],
+      })),
+      removeSongs,
+    });
+    const report = await runServerImport(queries, '我的歌单', target);
+    expect(removeSongs).toHaveBeenCalledWith('p1', ['9']);
+    expect(report.serverImportRemovedMismatch).toBe(1);
+    expect(report.serverImportRemoveFailed).toBeUndefined();
+    expect(report.failed).toEqual([]);
+  });
+
+  it('删错配歌曲失败：只记 warn，任务仍完成并标记 removeFailed', async () => {
+    const removeSongs = vi.fn(async () => {
+      throw new Error('删除失败');
+    });
+    const target = makeTarget({
+      serverImport: vi.fn(async () => ({
+        playlistId: 'p1',
+        matchedCount: 1,
+        songs: [song('1', '晴天', '周杰伦'), song('9', '不存在的存在', 'G.E.M.邓紫棋')],
+      })),
+      removeSongs,
+    });
+    const report = await runServerImport(queries, '我的歌单', target);
+    expect(report.status).toBe('done');
+    expect(report.serverImportRemovedMismatch).toBeUndefined();
+    expect(report.serverImportRemoveFailed).toBe(true);
+  });
+
+  it('目标平台不支持移除：错配歌曲留歌单，标记 removeFailed', async () => {
+    const target = makeTarget({
+      serverImport: vi.fn(async () => ({
+        playlistId: 'p1',
+        matchedCount: 1,
+        songs: [song('1', '晴天', '周杰伦'), song('9', '不存在的存在', 'G.E.M.邓紫棋')],
+      })),
+    });
+    const report = await runServerImport(queries, '我的歌单', target);
+    expect(report.status).toBe('done');
+    expect(report.serverImportRemoveFailed).toBe(true);
   });
 });
 

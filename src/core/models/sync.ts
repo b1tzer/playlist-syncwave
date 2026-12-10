@@ -73,6 +73,11 @@ export interface SyncTarget {
   createPlaylist(name: string): Promise<string>;
   /** 批量添加歌曲 */
   addSongs(playlistId: string, songIds: string[]): Promise<void>;
+  /**
+   * 从目标歌单移除歌曲（可选）：服务端导入后清理服务端错配歌曲用；
+   * 未提供或失败时只记日志，不影响任务。
+   */
+  removeSongs?(playlistId: string, songIds: string[]): Promise<void>;
   /** 目标平台歌单列表（可选）：建单前同名检测用；未提供则跳过检测 */
   listPlaylists?(): Promise<PlatformPlaylist[]>;
   /** 目标歌单已有歌曲 id 列表（可选）：增量更新时 diff 用；未提供则全量写入 */
@@ -206,6 +211,16 @@ export interface SyncReport {
    * （对应明细 status=skipped；仅 serverImport='server' 且完成对账时存在）。
    */
   skippedDuplicate?: number;
+  /**
+   * 服务端导入后清理掉的错配歌曲数（服务端把未匹配的输入模糊匹配进了歌单，
+   * 对账后自动删掉；仅 serverImport='server' 且执行了清理时存在）。
+   */
+  serverImportRemovedMismatch?: number;
+  /**
+   * 服务端导入后清理错配歌曲失败（尝试过但未成功，或目标平台不支持移除；
+   * 仅清理未成功时存在，歌单里可能仍有错配歌曲，请手动检查）。
+   */
+  serverImportRemoveFailed?: boolean;
 }
 
 /** 同步执行检查点：供主进程定期持久化，中断后恢复执行所需的最小状态 */

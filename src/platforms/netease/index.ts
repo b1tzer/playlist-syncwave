@@ -608,24 +608,29 @@ export class NeteaseAdapter extends BasePlatformAdapter {
    * 服务端导入成功后把歌单改成用户要的名字（best-effort）：
    * 服务端 local 模式忽略传入的歌单名、默认命名为“{昵称}的本地音乐歌单”，
    * 改名失败只记 warn、不让整个任务失败，调用方据 renamed 在报告里注明。
+   * 改名接口幂等，瞬时网络抖动时重试 3 次（真机实测：单次调用可能撞上突发断开）。
    */
   private async renameImportedPlaylist(
     cookie: string,
     playlistId: string,
     playlistName: string,
   ): Promise<boolean> {
-    try {
-      await this.doRenamePlaylist(cookie, playlistId, playlistName);
-      this.log.info('import.renamed', '服务端导入后已改名', { playlistId, playlistName });
-      return true;
-    } catch (e) {
-      this.log.warn('import.rename-failed', '服务端导入后改名失败，保留服务端默认名', {
-        playlistId,
-        playlistName,
-        message: e instanceof Error ? e.message : String(e),
-      });
-      return false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await this.doRenamePlaylist(cookie, playlistId, playlistName);
+        this.log.info('import.renamed', '服务端导入后已改名', { playlistId, playlistName });
+        return true;
+      } catch (e) {
+        this.log.warn('import.rename-failed', '服务端导入后改名失败，保留服务端默认名', {
+          playlistId,
+          playlistName,
+          attempt: attempt + 1,
+          message: e instanceof Error ? e.message : String(e),
+        });
+        if (attempt < 2) await sleep(2000);
+      }
     }
+    return false;
   }
 
   /** 服务端导入成功后回读歌单歌曲（供调用方逐首对账）：读不到返回 undefined，不抛错 */
@@ -709,7 +714,10 @@ function extractImportTaskId(body: JsonObject): string | undefined {
 function extractImportPlaylistId(body: JsonObject): string | undefined {
   for (const obj of nestedBodies(body)) {
     const value = pickFieldValue(obj, ['playlistId', 'playlist_id', 'playlistID']);
-    if (value !== undefined) return String(value);
+    if (value === undefined || value === null) continue;
+    const id = String(value).trim();
+    // 进行中的任务会带 playlistId: 0 占位，不是真正的歌单 id，不得据此判成功
+    if (id !== '' && id !== '0') return id;
   }
   return undefined;
 }
@@ -779,6 +787,8 @@ interface ParsedImportStatus {
  * 导入任务状态防御性解析：只认明确的终态信号——
  * 成功：成功类状态词（含真机实测的 COMPLETE）/ finished=true / 已出现新建歌单 id；
  * 失败：失败类状态词 / success=false；其余一律 pending，继续轮询。
+ * 进行中状态（IMPORTING 等）一律 pending，哪怕带了歌单 id 占位；
+ * playlistId 为 0 是占位（任务进行中时服务端返回），不算新建歌单 id。
  * 数量只取数值型字段，解析不到就不返回，调用方不得编造。
  * taskProcess 可能在 body.data 层（如 data.taskProcess），与任务对象同级取。
  */
@@ -815,6 +825,19 @@ function parseImportTaskStatus(body: JsonObject, taskId: string): ParsedImportSt
     extractImportPlaylistId(task) ?? extractTaskObjectPlaylistId(task, taskId);
   if (status === 'FAILED' || status === 'FAIL' || status === 'ERROR' || task.success === false) {
     return { outcome: 'failed', message, status, taskProcess };
+  }
+  // 明确的进行中状态：继续轮询，哪怕响应里带了歌单 id（IMPORTING 时为占位 0，
+  // 极少数情况下也可能带真实 id——歌单尚未建完，不得据此提前判成功）。
+  if (
+    status === 'IMPORTING' ||
+    status === 'PROCESSING' ||
+    status === 'PENDING' ||
+    status === 'RUNNING' ||
+    status === 'WAITING' ||
+    status === 'IN_PROGRESS' ||
+    status === 'QUEUED'
+  ) {
+    return { outcome: 'pending', message, status, taskProcess };
   }
   if (
     status === 'SUCCESS' ||

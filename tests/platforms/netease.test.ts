@@ -627,7 +627,27 @@ describe('NeteaseAdapter — 服务端导入', () => {
     expect(result.playlistId).toBe('987');
     expect(result.renamed).toBe(false);
     expect(result.songs).toHaveLength(2);
-  });
+  }, 15000);
+
+  it('改名瞬时失败重试：前两次抛错、第三次成功，renamed 为 true', async () => {
+    let attempts = 0;
+    const api = importApi({
+      playlist_name_update: async () => {
+        attempts += 1;
+        if (attempts <= 2) throw new Error('socket hang up');
+        return { body: { code: 200 } };
+      },
+    });
+    const result = await new NeteaseAdapter(api).importPlaylistFromMetadata(
+      'c',
+      '我的歌单',
+      songs,
+      fast,
+    );
+    expect(attempts).toBe(3);
+    expect(result.playlistId).toBe('987');
+    expect(result.renamed).toBe(true);
+  }, 15000);
 
   it('轮询瞬时错误容忍：两次查询失败后成功，仍正常完成', async () => {
     let polls = 0;
@@ -651,6 +671,76 @@ describe('NeteaseAdapter — 服务端导入', () => {
     );
     expect(polls).toBe(3);
     expect(result.playlistId).toBe('987');
+  });
+
+  it('真机 IMPORTING 中间态不判成功：playlistId 为 0 占位，继续轮询到 COMPLETE', async () => {
+    let polls = 0;
+    const renameFn = vi.fn(async () => ({ body: { code: 200 } }));
+    const api = importApi({
+      playlist_import_task_status: async () => {
+        polls += 1;
+        if (polls === 1) {
+          return {
+            body: {
+              code: 200,
+              msg: '',
+              data: {
+                tasks: [
+                  {
+                    id: 204979539,
+                    parentId: 0,
+                    playlistId: 0,
+                    status: 'IMPORTING',
+                    msg: '正在导入',
+                    succCount: 0,
+                    type: 'LINK_CRAWL',
+                  },
+                ],
+                taskProcess: '1个歌单正在导入中：0/1',
+              },
+              message: '',
+            },
+          };
+        }
+        return {
+          body: {
+            code: 200,
+            msg: '',
+            data: {
+              tasks: [
+                {
+                  id: 204979539,
+                  parentId: 0,
+                  playlistId: 18711499789,
+                  status: 'COMPLETE',
+                  msg: '导入完成',
+                  succCount: 2,
+                  type: 'LINK_CRAWL',
+                },
+              ],
+              taskProcess: '1个歌单导入成功！',
+            },
+            message: '',
+          },
+        };
+      },
+      playlist_name_update: renameFn,
+    });
+    const result = await new NeteaseAdapter(api).importPlaylistFromMetadata(
+      'c',
+      '我的歌单',
+      songs,
+      fast,
+    );
+    expect(polls).toBe(2);
+    expect(result.playlistId).toBe('18711499789');
+    expect(result.matchedCount).toBe(2);
+    expect(result.renamed).toBe(true);
+    expect(renameFn).toHaveBeenCalledWith({
+      id: '18711499789',
+      name: '我的歌单',
+      cookie: 'c',
+    });
   });
 
   it('轮询连续失败 5 次抛错（不再无限轮询）', async () => {

@@ -796,7 +796,13 @@ export function playlistConflictReport(
 export function reconcileServerImport(
   queries: MatchQuery[],
   songs: PlatformSong[],
-): { items: SyncItemResult[]; failed: SyncFailedItem[]; skippedDuplicate: number } {
+): {
+  items: SyncItemResult[];
+  failed: SyncFailedItem[];
+  skippedDuplicate: number;
+  /** 歌单里未被任何输入命中的歌曲 id：服务端模糊错配进来的，调用方可据此清理 */
+  leftoverSongIds: string[];
+} {
   const remaining = [...songs];
   const items: SyncItemResult[] = [];
   const failed: SyncFailedItem[] = [];
@@ -852,7 +858,12 @@ export function reconcileServerImport(
       matchedSong: { title: song.title, artist: song.artist, album: song.album },
     });
   });
-  return { items, failed, skippedDuplicate };
+  return {
+    items,
+    failed,
+    skippedDuplicate,
+    leftoverSongIds: remaining.map((s) => s.id).filter((id) => id !== ''),
+  };
 }
 
 /**
@@ -912,6 +923,8 @@ export async function runServerImport(
   let items: SyncItemResult[];
   let failed: SyncFailedItem[];
   let skippedDuplicate = 0;
+  let removedMismatch = 0;
+  let removeFailed = false;
   if (songs) {
     const reconciled = reconcileServerImport(queries, songs);
     items = reconciled.items;
@@ -924,6 +937,32 @@ export async function runServerImport(
         reconciledMatched,
         reportedMatched: result.matchedCount,
       });
+    }
+    // 清理服务端错配：歌单里未被任何输入命中的歌曲，是服务端把未匹配的输入
+    // 模糊匹配塞进来的；自动删掉，歌单才与用户清单一致。失败只记 warn，不影响任务。
+    if (reconciled.leftoverSongIds.length > 0) {
+      if (!target.removeSongs) {
+        removeFailed = true;
+        log.warn('server-import.remove-unsupported', '目标平台不支持移除歌曲，错配歌曲留在歌单里', {
+          playlistId,
+          count: reconciled.leftoverSongIds.length,
+        });
+      } else {
+        try {
+          await target.removeSongs(playlistId, reconciled.leftoverSongIds);
+          removedMismatch = reconciled.leftoverSongIds.length;
+          log.info('server-import.removed-mismatch', '已删掉服务端错配歌曲', {
+            playlistId,
+            count: removedMismatch,
+          });
+        } catch (e) {
+          removeFailed = true;
+          log.warn('server-import.remove-failed', '删除服务端错配歌曲失败，错配歌曲留在歌单里', {
+            playlistId,
+            message: errorMessage(e),
+          });
+        }
+      }
     }
   } else {
     // 无逐首清单：按全部成功计（歌单已建成），明细标注未确认
@@ -974,6 +1013,8 @@ export async function runServerImport(
     serverImport: 'server',
     ...(result.renamed !== undefined ? { serverImportRenamed: result.renamed } : {}),
     ...(skippedDuplicate > 0 ? { skippedDuplicate } : {}),
+    ...(removedMismatch > 0 ? { serverImportRemovedMismatch: removedMismatch } : {}),
+    ...(removeFailed ? { serverImportRemoveFailed: true } : {}),
   };
 }
 
