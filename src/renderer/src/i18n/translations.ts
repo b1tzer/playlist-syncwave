@@ -48,9 +48,6 @@ const zhCN = {
   'textCreator.confirmAndCreate': '确认选择并创建歌单',
   'textCreator.ignoredLine': '已忽略的非歌曲行（分享文案/歌词信息等），点击可编辑恢复',
   'textCreator.editHint': '点击编辑',
-  'textCreator.serverImport': '服务端导入',
-  'textCreator.serverImportHint':
-    '网易云服务端直接匹配建单，更快且不易触发限流；失败时自动回落本地匹配',
   'textCreator.serverImportFallback': '服务端导入失败，已回落本地匹配：{reason}',
   'textCreator.serverImportDone': '本次通过网易云服务端导入创建',
   'textCreator.serverImportDuplicates': '其中 {count} 首重复，已去重，不再重复添加',
@@ -427,9 +424,6 @@ const enUS: Record<TranslationKey, string> = {
   'textCreator.writing': 'Writing…',
   'textCreator.confirmAndCreate': 'Confirm selection & create playlist',
   'textCreator.ignoredLine': 'Ignored non-song line; click to edit and restore',
-  'textCreator.serverImport': 'Server-side import',
-  'textCreator.serverImportHint':
-    'Let NetEase match and create the playlist server-side — faster and less likely to hit rate limits; falls back to local matching on failure',
   'textCreator.serverImportFallback': 'Server-side import failed, fell back to local matching: {reason}',
   'textCreator.serverImportDone': 'Created via NetEase server-side import',
   'textCreator.serverImportDuplicates':
