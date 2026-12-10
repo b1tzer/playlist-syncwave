@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { MatchQuery } from '@core/models/match';
 import type { SyncItemResult, SyncMatchedResource, SyncReport } from '@core/models/sync';
+import type { ServerImportPoll } from '../../../preload/index';
 import {
   buildBaseTask,
   createConcurrencyGate,
@@ -44,6 +45,11 @@ export function useSyncRunner() {
   const { t, formatDateTime, formatDate } = useI18n();
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<SyncRunnerProgress | null>(null);
+  /** 服务端导入轮询进度（只报已等待时间与上游原样文本，不含百分比） */
+  const [serverImportPoll, setServerImportPoll] = useState<Omit<
+    ServerImportPoll,
+    'taskId'
+  > | null>(null);
   const [report, setReport] = useState<SyncReport | null>(null);
   const [error, setError] = useState('');
   // 在途任务计数：多选并发发起多个任务时，running 在所有任务结束后才复位
@@ -69,6 +75,7 @@ export function useSyncRunner() {
       setRunning(true);
       setError('');
       setReport(null);
+      setServerImportPoll(null);
       setProgress({ ratio: 0, stage: 'matching' });
 
       const taskId = `task-${crypto.randomUUID()}`;
@@ -102,6 +109,16 @@ export function useSyncRunner() {
         if (idx === -1) detailRef.push(step.item);
         else detailRef[idx] = step.item;
         useAppStore.getState().patchTask(taskId, { detail: [...detailRef] });
+      });
+      // 服务端导入轮询进度（主进程 sync:server-import-poll 广播）：只显示
+      // 已等待时间与上游原样进度文本，不参与进度条比例计算
+      const offServerImportPoll = window.electronAPI.platforms.onServerImportPoll((poll) => {
+        if (poll.taskId !== taskId) return;
+        setServerImportPoll({
+          elapsedMs: poll.elapsedMs,
+          taskProcess: poll.taskProcess,
+          status: poll.status,
+        });
       });
 
       try {
@@ -189,15 +206,17 @@ export function useSyncRunner() {
       } finally {
         offProgress();
         offStep();
+        offServerImportPoll();
         // 并发多任务：所有任务结束后才复位 running/进度（互斥与进度区语义正确）
         gateRef.current.leave(() => {
           setRunning(false);
           setProgress(null);
+          setServerImportPoll(null);
         });
       }
     },
     [t, formatDateTime, formatDate],
   );
 
-  return { run, running, progress, report, error, reset };
+  return { run, running, progress, serverImportPoll, report, error, reset };
 }

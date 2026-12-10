@@ -24,6 +24,26 @@ export interface ServerImportResult {
   unmatchedCount?: number;
   /** 服务端导入后实际落入歌单的歌曲（用于逐首对账；缺失时按数量口径报告） */
   songs?: PlatformSong[];
+  /**
+   * 导入成功后是否已把歌单改名为用户要的名字：
+   * true 已改名；false 改名失败，歌单实际为服务端默认名（如“{昵称}的本地音乐歌单”）；
+   * 未设置表示该平台不做导入后改名。
+   */
+  renamed?: boolean;
+}
+
+/**
+ * 服务端导入轮询进度（只报真实信息，不编造百分比）：
+ * elapsedMs 自建任务起的已等待时间；taskProcess/status 为上游状态接口原样返回的
+ * 进度文本与状态词（解析不到时缺失，调用方按“进行中”展示）。
+ */
+export interface ServerImportPollInfo {
+  /** 自建任务起的已等待毫秒数 */
+  elapsedMs: number;
+  /** 上游返回的进度文本（如“1个歌单导入成功！”） */
+  taskProcess?: string;
+  /** 上游返回的状态词（如 COMPLETE / PROCESSING） */
+  status?: string;
 }
 
 /** 同步引擎依赖的目标平台能力（core 内定义，主进程用 adapter 包装注入） */
@@ -41,7 +61,12 @@ export interface SyncTarget {
    * 未提供时引擎走现有本地搜索匹配链路；提供时由调用方决定是否优先尝试，
    * 失败则回落本地链路（见 syncWithOptionalServerImport）。
    */
-  serverImport?(playlistName: string, queries: MatchQuery[]): Promise<ServerImportResult>;
+  serverImport?(
+    playlistName: string,
+    queries: MatchQuery[],
+    /** 轮询进度回调（可选）：每次查到任务状态后触发，供界面显示等待时间与上游进度文本 */
+    onPoll?: (info: ServerImportPollInfo) => void,
+  ): Promise<ServerImportResult>;
   /** 拉取目标歌单内的歌曲（可选）：服务端导入后逐首对账用；未提供则按数量口径报告 */
   listPlaylistSongs?(playlistId: string): Promise<PlatformSong[]>;
   /** 创建歌单，返回新歌单 ID */
@@ -171,6 +196,11 @@ export interface SyncReport {
   serverImport?: 'server' | 'fallback';
   /** 回落原因：服务端导入失败时的错误信息（仅 serverImport='fallback' 时存在） */
   serverImportError?: string;
+  /**
+   * 服务端导入成功后改名结果（仅 serverImport='server' 时存在）：
+   * true 已改名为用户要的名字；false 改名失败，歌单实际为服务端默认名。
+   */
+  serverImportRenamed?: boolean;
 }
 
 /** 同步执行检查点：供主进程定期持久化，中断后恢复执行所需的最小状态 */
@@ -206,6 +236,11 @@ export interface SyncOptions {
   onStep?: (item: SyncItemResult) => void;
   /** 检查点回调：阶段切换与批次写入后触发，主进程据此定期保存状态 */
   onCheckpoint?: (checkpoint: SyncCheckpoint) => void;
+  /**
+   * 服务端导入轮询进度回调（可选）：每次查到任务状态后触发，
+   * 只传已等待时间与上游原样进度文本/状态词，不编造百分比进度。
+   */
+  onServerImportPoll?: (info: ServerImportPollInfo) => void;
   /**
    * 优先尝试服务端导入（需 target 提供 serverImport 能力）：
    * 置 true 时先走服务端建单匹配，失败自动回落本地搜索匹配链路；

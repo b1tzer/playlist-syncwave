@@ -184,6 +184,55 @@ describe('useSyncRunner — 同步流程收敛到 appStore（单一写入源）'
     expect(tasks()[0].status).toBe('done');
   });
 
+  it('服务端导入轮询进度：收到 poll 事件后展示已等待时间与上游文本，结束即清除', async () => {
+    const api = installMockElectronAPI();
+    type PollCb = (p: {
+      taskId: string;
+      elapsedMs: number;
+      taskProcess?: string;
+      status?: string;
+    }) => void;
+    let pollCb: PollCb | null = null;
+    let resolveReport: ((v: { taskId: string; report: SyncReport }) => void) | null = null;
+    vi.mocked(api.platforms.onServerImportPoll).mockImplementation((cb) => {
+      pollCb = cb as never;
+      return () => {};
+    });
+    vi.mocked(api.platforms.syncPlaylist).mockImplementation(
+      async (_platform: string, req: { taskId: string }) =>
+        new Promise((resolve) => {
+          resolveReport = resolve;
+          pollCb?.({
+            taskId: req.taskId,
+            elapsedMs: 4000,
+            taskProcess: '1个歌单导入成功！',
+            status: 'COMPLETE',
+          });
+        }),
+    );
+    const { result } = renderHook(() => useSyncRunner(), { wrapper });
+    let pending: Promise<unknown> | null = null;
+    act(() => {
+      pending = result.current.run({
+        targetPlatform: 'netease',
+        queries,
+        name: '我的歌单',
+        source: 'text-import',
+        serverImport: true,
+      });
+    });
+    expect(result.current.serverImportPoll).toEqual({
+      elapsedMs: 4000,
+      taskProcess: '1个歌单导入成功！',
+      status: 'COMPLETE',
+    });
+    await act(async () => {
+      resolveReport?.({ taskId: 'x', report: { ...doneReport, serverImport: 'server' } });
+      await pending;
+    });
+    expect(result.current.serverImportPoll).toBeNull();
+  });
+
   it('并发多任务：先完成的任务不复位 running（多选同步计数语义）', async () => {
     const api = installMockElectronAPI();
     let first = true;

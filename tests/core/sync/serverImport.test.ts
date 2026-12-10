@@ -131,6 +131,54 @@ describe('runServerImport — 服务端导入执行', () => {
     });
     await expect(runServerImport(queries, '我的歌单', target)).rejects.toThrow('服务端导入超时');
   });
+
+  it('轮询进度回调透传给目标平台，改名成功记入报告', async () => {
+    const onServerImportPoll = vi.fn();
+    const serverImport = vi.fn(
+      async (
+        _name: string,
+        _queries: MatchQuery[],
+        onPoll?: (info: { elapsedMs: number; taskProcess?: string; status?: string }) => void,
+      ): Promise<ServerImportResult> => {
+        onPoll?.({ elapsedMs: 1234, taskProcess: '1个歌单导入成功！', status: 'COMPLETE' });
+        return {
+          playlistId: 'p1',
+          matchedCount: 2,
+          renamed: true,
+          songs: [song('1', '晴天', '周杰伦'), song('2', '稻香', '周杰伦')],
+        };
+      },
+    );
+    const target = makeTarget({ serverImport });
+    const report = await runServerImport(queries, '我的歌单', target, { onServerImportPoll });
+    expect(serverImport).toHaveBeenCalledWith(
+      '我的歌单',
+      queries,
+      expect.any(Function),
+    );
+    expect(onServerImportPoll).toHaveBeenCalledWith({
+      elapsedMs: 1234,
+      taskProcess: '1个歌单导入成功！',
+      status: 'COMPLETE',
+    });
+    expect(report.serverImport).toBe('server');
+    expect(report.serverImportRenamed).toBe(true);
+  });
+
+  it('改名失败记入报告（歌单仍建成，renamed 为 false）', async () => {
+    const target = makeTarget({
+      serverImport: vi.fn(async () => ({
+        playlistId: 'p1',
+        matchedCount: 2,
+        renamed: false,
+        songs: [song('1', '晴天', '周杰伦'), song('2', '稻香', '周杰伦')],
+      })),
+    });
+    const report = await runServerImport(queries, '我的歌单', target);
+    expect(report.serverImport).toBe('server');
+    expect(report.serverImportRenamed).toBe(false);
+    expect(report.playlistId).toBe('p1');
+  });
 });
 
 describe('syncWithOptionalServerImport — 服务端优先、失败回落', () => {

@@ -54,6 +54,17 @@ export interface SyncStep {
   item: SyncItemResult;
 }
 
+/** 服务端导入轮询进度（只报已等待时间与上游原样文本，不含百分比） */
+export interface ServerImportPoll {
+  taskId: string;
+  /** 自建任务起的已等待毫秒数 */
+  elapsedMs: number;
+  /** 上游返回的进度文本（如“1个歌单导入成功！”） */
+  taskProcess?: string;
+  /** 上游返回的状态词（如 COMPLETE / PROCESSING） */
+  status?: string;
+}
+
 /** 主进程待确认同步会话概要（渲染进程刷新后恢复确认窗口） */
 export interface PendingConfirmInfo {
   taskId: string;
@@ -315,6 +326,12 @@ const api = {
       const listener = (_event: unknown, step: SyncStep) => callback(step);
       ipcRenderer.on('sync:step', listener);
       return () => ipcRenderer.removeListener('sync:step', listener);
+    },
+    /** 服务端导入轮询进度（已等待时间 + 上游原样进度文本） */
+    onServerImportPoll: (callback: (poll: ServerImportPoll) => void): (() => void) => {
+      const listener = (_event: unknown, poll: ServerImportPoll) => callback(poll);
+      ipcRenderer.on('sync:server-import-poll', listener);
+      return () => ipcRenderer.removeListener('sync:server-import-poll', listener);
     },
     /** 账号状态变化（凭证保活续期/失效清除）时由主进程广播，渲染层重新查询该平台 */
     onAccountsChanged: (callback: (platform: string) => void): (() => void) => {

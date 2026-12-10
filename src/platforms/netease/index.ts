@@ -14,6 +14,7 @@ import type { SongDetailData } from '@core/models/songDetail';
 import {
   SearchError,
   SyncAbortedError,
+  type ServerImportPollInfo,
   type ServerImportResult,
 } from '@core/models/sync';
 import type { PlatformModule } from '../meta';
@@ -433,10 +434,15 @@ export class NeteaseAdapter extends BasePlatformAdapter {
 
   /**
    * 服务端导入：歌单元数据直投网易云服务端匹配建单，绕过本地逐首搜索与 405 风控。
-   * 异步任务模型：建任务拿 taskId → 轮询状态（默认 2s 间隔、120s 超时）→ 成功后回读歌单歌曲。
-   * 上游任务状态响应结构未完全实测：解析全部防御性进行——未知字段不 crash，
-   * 无法识别的状态继续轮询直至超时；超时/失败时抛中文错误，调用方回落本地匹配。
-   * 建任务成功但回读失败时不抛错（歌单已建成），只返回 playlistId 与可解析的数量。
+   * 异步任务模型：建任务拿 taskId → 轮询状态（默认 2s 间隔、120s 超时）→ 成功后改名回读。
+   * 真机实测结论（2026-12-10）：状态响应为 data.tasks[0]（status:"COMPLETE"、
+   * playlistId、succCount、taskProcess），约 1 秒完成，歌单原子建成（首次查到时歌曲已全在），
+   * 服务端 local 模式忽略传入的歌单名、默认命名为“{昵称}的本地音乐歌单”，故成功后需改名。
+   * 轮询解析全部防御性进行——未知字段不 crash，无法识别的状态继续轮询直至超时；
+   * 超时/失败时抛中文错误，调用方回落本地匹配。建任务成功但回读/改名失败时不抛错
+   * （歌单已建成），只返回 playlistId 与可解析的数量、改名结果。
+   * 单次状态查询瞬时失败（如 socket hang up / 502）只记日志继续轮询，
+   * 连续失败 5 次才抛错（实测抖动约占三分之一请求）。
    */
   async importPlaylistFromMetadata(
     cookie: string,
@@ -446,6 +452,8 @@ export class NeteaseAdapter extends BasePlatformAdapter {
       pollIntervalMs?: number;
       timeoutMs?: number;
       shouldAbort?: () => boolean;
+      /** 轮询进度回调：建任务后与每次查到状态后触发（只报已等待时间与上游原样文本） */
+      onPoll?: (info: ServerImportPollInfo) => void;
     } = {},
   ): Promise<ServerImportResult> {
     const pollIntervalMs = options.pollIntervalMs ?? 2000;
@@ -473,9 +481,11 @@ export class NeteaseAdapter extends BasePlatformAdapter {
         playlistId: directPlaylistId,
         count: songs.length,
       });
+      const renamed = await this.renameImportedPlaylist(cookie, directPlaylistId, playlistName);
       return {
         playlistId: directPlaylistId,
         songs: await this.readBackImportedSongs(cookie, directPlaylistId),
+        renamed,
       };
     }
     if (!taskId) {
@@ -493,7 +503,8 @@ export class NeteaseAdapter extends BasePlatformAdapter {
       count: songs.length,
     });
 
-    // 轮询任务状态直至终态或超时
+    // 轮询任务状态直至终态或超时；单次查询瞬时失败只记日志继续，连续失败才抛错
+    let consecutiveFailures = 0;
     for (;;) {
       if (options.shouldAbort?.()) {
         throw new SyncAbortedError({
@@ -504,10 +515,43 @@ export class NeteaseAdapter extends BasePlatformAdapter {
           added: 0,
         });
       }
-      const statusRes = asObject(
-        await this.callNcm(this.api.playlist_import_task_status!, { id: taskId, cookie }),
-      );
-      const parsed = parseImportTaskStatus(asObject(statusRes.body), taskId);
+      let statusBody: JsonObject;
+      try {
+        const statusRes = asObject(
+          await this.callNcm(this.api.playlist_import_task_status!, { id: taskId, cookie }),
+        );
+        statusBody = asObject(statusRes.body);
+        consecutiveFailures = 0;
+      } catch (e) {
+        consecutiveFailures += 1;
+        const elapsedSeconds = Math.round((Date.now() - startedAt) / 1000);
+        this.log.warn('import.task-poll-error', '服务端导入状态查询失败，继续轮询', {
+          taskId,
+          consecutiveFailures,
+          elapsedSeconds,
+          message: e instanceof Error ? e.message : String(e),
+        });
+        options.onPoll?.({ elapsedMs: Date.now() - startedAt });
+        if (Date.now() - startedAt >= timeoutMs) {
+          throw new Error(
+            `网易云：服务端导入超时（${Math.round(timeoutMs / 1000)}s 未完成），请重试或关闭服务端导入走本地匹配`,
+          );
+        }
+        if (consecutiveFailures >= MAX_CONSECUTIVE_POLL_FAILURES) {
+          throw new Error(
+            `网易云：服务端导入状态查询连续失败 ${MAX_CONSECUTIVE_POLL_FAILURES} 次（网络不稳定），请重试或关闭服务端导入走本地匹配`,
+          );
+        }
+        await sleep(pollIntervalMs);
+        continue;
+      }
+      const parsed = parseImportTaskStatus(statusBody, taskId);
+      const elapsedMs = Date.now() - startedAt;
+      options.onPoll?.({
+        elapsedMs,
+        taskProcess: parsed.taskProcess,
+        status: parsed.status,
+      });
       if (parsed.outcome === 'success') {
         const playlistId = parsed.playlistId;
         if (!playlistId) {
@@ -520,7 +564,9 @@ export class NeteaseAdapter extends BasePlatformAdapter {
           playlistId,
           matchedCount: parsed.matchedCount,
           unmatchedCount: parsed.unmatchedCount,
+          taskProcess: parsed.taskProcess,
         });
+        const renamed = await this.renameImportedPlaylist(cookie, playlistId, playlistName);
         const imported = await this.readBackImportedSongs(cookie, playlistId);
         return {
           playlistId,
@@ -529,6 +575,7 @@ export class NeteaseAdapter extends BasePlatformAdapter {
             ? { unmatchedCount: parsed.unmatchedCount }
             : {}),
           ...(imported !== undefined ? { songs: imported } : {}),
+          renamed,
         };
       }
       if (parsed.outcome === 'failed') {
@@ -547,8 +594,37 @@ export class NeteaseAdapter extends BasePlatformAdapter {
           `网易云：服务端导入超时（${Math.round(timeoutMs / 1000)}s 未完成），请重试或关闭服务端导入走本地匹配`,
         );
       }
-      this.log.debug('import.task-polling', '服务端导入任务进行中', { taskId });
+      this.log.debug('import.task-polling', '服务端导入任务进行中', {
+        taskId,
+        status: parsed.status,
+        taskProcess: parsed.taskProcess,
+        elapsedSeconds: Math.round(elapsedMs / 1000),
+      });
       await sleep(pollIntervalMs);
+    }
+  }
+
+  /**
+   * 服务端导入成功后把歌单改成用户要的名字（best-effort）：
+   * 服务端 local 模式忽略传入的歌单名、默认命名为“{昵称}的本地音乐歌单”，
+   * 改名失败只记 warn、不让整个任务失败，调用方据 renamed 在报告里注明。
+   */
+  private async renameImportedPlaylist(
+    cookie: string,
+    playlistId: string,
+    playlistName: string,
+  ): Promise<boolean> {
+    try {
+      await this.doRenamePlaylist(cookie, playlistId, playlistName);
+      this.log.info('import.renamed', '服务端导入后已改名', { playlistId, playlistName });
+      return true;
+    } catch (e) {
+      this.log.warn('import.rename-failed', '服务端导入后改名失败，保留服务端默认名', {
+        playlistId,
+        playlistName,
+        message: e instanceof Error ? e.message : String(e),
+      });
+      return false;
     }
   }
 
@@ -597,6 +673,9 @@ export class NeteaseAdapter extends BasePlatformAdapter {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** 服务端导入轮询：单次状态查询瞬时失败的连续容忍次数（超过即抛错走回落） */
+const MAX_CONSECUTIVE_POLL_FAILURES = 5;
 
 /** 响应体中取首个指定键的非空字符串/数字值 */
 function pickFieldValue(obj: JsonObject, keys: string[]): unknown {
@@ -651,12 +730,18 @@ function pickImportCount(obj: JsonObject, keys: string[]): number | undefined {
   return undefined;
 }
 
-/** 任务状态响应中找任务对象：data 可能是对象或数组，result 也可能包一层 */
+/**
+ * 任务状态响应中找任务对象：data 可能是对象或数组，result 也可能包一层；
+ * 真机结构为 data.tasks[0]（asArray 对对象返回 []，必须显式钻进 tasks 数组）。
+ */
 function findImportTaskObject(body: JsonObject): JsonObject | undefined {
   const dataArray = asArray(body.data);
   const data = asObject(body.data);
   const candidates: unknown[] = [
     ...dataArray,
+    ...asArray(data.tasks),
+    ...asArray(asObject(body.result).tasks),
+    ...asArray(body.tasks),
     data,
     asObject(body.result),
     asObject(data.result),
@@ -684,19 +769,29 @@ interface ParsedImportStatus {
   matchedCount?: number;
   unmatchedCount?: number;
   message?: string;
+  /** 上游原样状态词（大写，如 COMPLETE / PROCESSING） */
+  status?: string;
+  /** 上游原样进度文本（如 data.taskProcess “1个歌单导入成功！”） */
+  taskProcess?: string;
 }
 
 /**
- * 导入任务状态防御性解析：上游结构未实测，只认明确的终态信号——
- * 成功：成功类状态词 / finished=true / 已出现新建歌单 id；
+ * 导入任务状态防御性解析：只认明确的终态信号——
+ * 成功：成功类状态词（含真机实测的 COMPLETE）/ finished=true / 已出现新建歌单 id；
  * 失败：失败类状态词 / success=false；其余一律 pending，继续轮询。
  * 数量只取数值型字段，解析不到就不返回，调用方不得编造。
+ * taskProcess 可能在 body.data 层（如 data.taskProcess），与任务对象同级取。
  */
 function parseImportTaskStatus(body: JsonObject, taskId: string): ParsedImportStatus {
   const task = findImportTaskObject(body) ?? body;
   const statusValue = pickFieldValue(task, ['status', 'state', 'taskStatus']);
   const status = typeof statusValue === 'string' ? statusValue.toUpperCase() : undefined;
   const message = pickString(task.msg, task.message, task.info);
+  const taskProcess = pickString(
+    asObject(body.data).taskProcess,
+    task.taskProcess,
+    body.taskProcess,
+  );
   const matchedCount = pickImportCount(task, [
     'matchedCount',
     'matched',
@@ -719,19 +814,20 @@ function parseImportTaskStatus(body: JsonObject, taskId: string): ParsedImportSt
   const playlistId =
     extractImportPlaylistId(task) ?? extractTaskObjectPlaylistId(task, taskId);
   if (status === 'FAILED' || status === 'FAIL' || status === 'ERROR' || task.success === false) {
-    return { outcome: 'failed', message };
+    return { outcome: 'failed', message, status, taskProcess };
   }
   if (
     status === 'SUCCESS' ||
     status === 'FINISHED' ||
     status === 'COMPLETED' ||
+    status === 'COMPLETE' ||
     status === 'DONE' ||
     task.finished === true ||
     playlistId !== undefined
   ) {
-    return { outcome: 'success', playlistId, matchedCount, unmatchedCount, message };
+    return { outcome: 'success', playlistId, matchedCount, unmatchedCount, message, status, taskProcess };
   }
-  return { outcome: 'pending', message };
+  return { outcome: 'pending', message, status, taskProcess };
 }
 
 /** 写操作响应校验：code 非 200 抛出带原因的平台错误 */

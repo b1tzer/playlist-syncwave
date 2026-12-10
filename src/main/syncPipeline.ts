@@ -16,6 +16,7 @@ import {
   SyncAbortedError,
   type PlaylistConflict,
   type PlaylistConflictDecision,
+  type ServerImportPollInfo,
   type SyncCheckpoint,
   type SyncFailedItem,
   type SyncItemResult,
@@ -255,6 +256,8 @@ export interface RunSyncPipelineArgs {
   onProgress: (ratio: number, stage: 'matching' | 'adding') => void;
   /** 检查点回调（调用方负责定期持久化） */
   onCheckpoint: (checkpoint: SyncCheckpoint) => void;
+  /** 服务端导入轮询进度回调（调用方负责广播）：只传已等待时间与上游原样文本 */
+  onServerImportPoll?: (info: ServerImportPollInfo) => void;
   /** choice-needed：主进程挂起会话等待用户选择（歌单已按先建单流程创建，playlistId 一并传入） */
   onChoiceNeeded: (
     plan: SyncPlan,
@@ -292,6 +295,7 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
     onStep,
     onProgress,
     onCheckpoint,
+    onServerImportPoll,
     onChoiceNeeded,
     onPlaylistConflict,
   } = args;
@@ -310,11 +314,12 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
     // 服务端导入（可选能力）：仅实现该方法的平台提供（如网易云），其余平台不置，
     // 引擎走现有本地搜索匹配链路；服务端导入后逐首对账用歌单歌曲拉取。
     serverImport: adapter.importPlaylistFromMetadata
-      ? (name, queries) =>
+      ? (name, queries, onPoll) =>
           adapter.importPlaylistFromMetadata!(
             credential,
             name,
             queries.map((q) => ({ name: q.title, artist: q.artist, album: q.album })),
+            { onPoll },
           )
       : undefined,
     listPlaylistSongs: (playlistId) => adapter.getPlaylistSongs(credential, playlistId),
@@ -389,6 +394,7 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
     onStep,
     onProgress,
     onCheckpoint,
+    onServerImportPoll,
   };
 
   // 断点续写：目标歌单已创建（上次中断），按检查点阶段决定恢复方式

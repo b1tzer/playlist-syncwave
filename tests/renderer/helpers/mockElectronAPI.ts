@@ -34,6 +34,7 @@ export function installMockElectronAPI(
       searchSongs: vi.fn().mockResolvedValue([]),
       onSyncProgress: vi.fn(() => () => {}),
       onSyncStep: vi.fn(() => () => {}),
+      onServerImportPoll: vi.fn(() => () => {}),
       onAccountsChanged: vi.fn(() => () => {}),
       onPlaylistsRefreshed: vi.fn(() => () => {}),
       onSongsRefreshed: vi.fn(() => () => {}),

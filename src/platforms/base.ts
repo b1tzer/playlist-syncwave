@@ -12,7 +12,7 @@ import type {
   EncyclopediaContent,
   EncyclopediaKind,
 } from '@core/models/encyclopedia';
-import type { ServerImportResult } from '@core/models/sync';
+import type { ServerImportPollInfo, ServerImportResult } from '@core/models/sync';
 import type { SongDetailData } from '@core/models/songDetail';
 import { createLogger, type Logger } from '@core/logging';
 
@@ -75,6 +75,13 @@ export interface PlatformAdapter {
     credential: string,
     playlistName: string,
     songs: Array<{ name: string; artist?: string; album?: string }>,
+    options?: {
+      pollIntervalMs?: number;
+      timeoutMs?: number;
+      shouldAbort?: () => boolean;
+      /** 轮询进度回调：建任务后与每次查到状态后触发（只报已等待时间与上游原样文本） */
+      onPoll?: (info: ServerImportPollInfo) => void;
+    },
   ): Promise<ServerImportResult>;
 
   /**

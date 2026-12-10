@@ -846,7 +846,7 @@ export async function runServerImport(
 ): Promise<SyncReport> {
   const finalName = (playlistName ?? '').trim() || '未命名歌单';
   if (!target.serverImport) throw new Error('目标平台不支持服务端导入');
-  const result = await target.serverImport(finalName, queries);
+  const result = await target.serverImport(finalName, queries, options.onServerImportPoll);
   const playlistId = result.playlistId;
   log.info('server-import.created', '服务端导入已建单', {
     playlistName: finalName,
@@ -945,6 +945,7 @@ export async function runServerImport(
     choices: [],
     items,
     serverImport: 'server',
+    ...(result.renamed !== undefined ? { serverImportRenamed: result.renamed } : {}),
   };
 }
 

@@ -49,7 +49,14 @@ export default function TextCreator() {
    */
   const [serverImportEnabled, setServerImportEnabled] = useState(false);
 
-  const { run, running, progress, report, reset: resetResult } = useSyncRunner();
+  const {
+    run,
+    running,
+    progress,
+    serverImportPoll,
+    report,
+    reset: resetResult,
+  } = useSyncRunner();
 
   // 草稿异步恢复（StrictMode 下 cancelled 防止卸载轮次的回调写状态）
   useEffect(() => {
@@ -567,6 +574,18 @@ export default function TextCreator() {
               </>
             }
           />
+          {serverImportPoll && (
+            <p className="mt-1 font-label-sm text-label-sm text-on-surface-variant">
+              {serverImportPoll.taskProcess
+                ? t('textCreator.serverImportPollingProcess', {
+                    process: serverImportPoll.taskProcess,
+                    seconds: Math.floor(serverImportPoll.elapsedMs / 1000),
+                  })
+                : t('textCreator.serverImportPolling', {
+                    seconds: Math.floor(serverImportPoll.elapsedMs / 1000),
+                  })}
+            </p>
+          )}
         </div>
       )}
 
@@ -594,6 +613,9 @@ export default function TextCreator() {
           )}
           {report.serverImport === 'server' && (
             <p className="text-on-surface-variant">{t('textCreator.serverImportDone')}</p>
+          )}
+          {report.serverImport === 'server' && report.serverImportRenamed === false && (
+            <p className="text-tertiary">{t('textCreator.serverImportRenameFailed')}</p>
           )}
           {report.failed.length > 0 && (
             <ul className="max-h-24 space-y-1 overflow-y-auto text-error">

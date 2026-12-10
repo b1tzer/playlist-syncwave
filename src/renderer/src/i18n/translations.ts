@@ -53,6 +53,10 @@ const zhCN = {
     '网易云服务端直接匹配建单，更快且不易触发限流；失败时自动回落本地匹配',
   'textCreator.serverImportFallback': '服务端导入失败，已回落本地匹配：{reason}',
   'textCreator.serverImportDone': '本次通过网易云服务端导入创建',
+  'textCreator.serverImportPolling': '服务端导入进行中，已等待 {seconds} 秒…',
+  'textCreator.serverImportPollingProcess': '{process}（已等待 {seconds} 秒）',
+  'textCreator.serverImportRenameFailed':
+    '歌单已创建，但改名失败，实际名称为服务端默认名，请在网易云客户端手动改名',
   'confirmDialog.title': '选择歌曲版本',
   'confirmDialog.step': '第 {current} / {total} 首',
   'confirmDialog.previous': '上一首',
@@ -423,6 +427,10 @@ const enUS: Record<TranslationKey, string> = {
     'Let NetEase match and create the playlist server-side — faster and less likely to hit rate limits; falls back to local matching on failure',
   'textCreator.serverImportFallback': 'Server-side import failed, fell back to local matching: {reason}',
   'textCreator.serverImportDone': 'Created via NetEase server-side import',
+  'textCreator.serverImportPolling': 'Server-side import in progress, waited {seconds}s…',
+  'textCreator.serverImportPollingProcess': '{process} (waited {seconds}s)',
+  'textCreator.serverImportRenameFailed':
+    'Playlist created, but renaming failed — it kept the server default name; rename it manually in the NetEase client',
   'textCreator.editHint': 'Click to edit',
   'confirmDialog.title': 'Choose song version',
   'confirmDialog.step': 'Song {current} / {total}',

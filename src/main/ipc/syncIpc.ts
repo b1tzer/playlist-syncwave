@@ -83,6 +83,11 @@ export function registerSyncIpc(): void {
               },
               onProgress: notify,
               onCheckpoint: checkpoint.onCheckpoint,
+              onServerImportPoll: (info) => {
+                if (!event.sender.isDestroyed()) {
+                  event.sender.send('sync:server-import-poll', { taskId, ...info });
+                }
+              },
               onChoiceNeeded: (
                 plan,
                 finalName,
