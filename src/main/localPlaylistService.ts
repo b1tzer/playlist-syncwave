@@ -16,6 +16,7 @@ const IDENTIFIER_KEYS = [
   'mixSongId',
   'originSongId',
   'librarySongId',
+  'isrc',
 ] as const;
 
 function validateName(name: unknown): string {
@@ -195,8 +196,13 @@ export function syncPlatformPlaylistToLocal(
       ts,
     );
     store.addOrUpdateSource(existingId, { ...parsedOrigin, lastSyncedAt: ts }, ts);
-    const coverUrl = parsedOrigin.coverUrl;
-    if (coverUrl) store.setCoverIfEmpty(existingId, coverUrl, 'platform', ts);
+    if (parsedOrigin.coverUrl) {
+      store.setCoverIfEmpty(existingId, parsedOrigin.coverUrl, 'platform', ts);
+    } else {
+      // 平台歌单本身无封面时，从本次歌曲里取第一首带封面的歌派生
+      const firstSongCover = parsedSongs.find((s) => s.coverUrl)?.coverUrl;
+      if (firstSongCover) store.setCoverIfEmpty(existingId, firstSongCover, 'song', ts);
+    }
     const playlist = store.get(existingId);
     if (!playlist) throw new Error('同步后未找到本地歌单');
     return { playlist, created: false, added, updated };
@@ -230,12 +236,12 @@ export function getLocalPlaylistSongs(id: unknown) {
   // 从平台歌曲缓存按原顺序（必要时按来源 id）回填，不发网络请求。
   const cached = db.playlistCache.listSongs(origin.platform, origin.playlistId)?.songs;
   if (!cached?.length) return songs;
-  const cachedById = new Map(cached.map((s) => [s.id, s.coverUrl]));
+  // 优先按来源歌曲 id 匹配（本地删歌/重排后顺序已变，按位置会错配）；无 id 命中时再按位置兜底
+  const cachedById = new Map(cached.map((s) => [s.id, s]));
   const updates = songs.flatMap((song, i) => {
     if (song.coverUrl) return [];
-    const coverUrl = normalizeCoverUrl(
-      cached[i]?.coverUrl ?? cachedById.get(song.sourceSongId ?? ''),
-    );
+    const hit = song.sourceSongId ? cachedById.get(song.sourceSongId) : undefined;
+    const coverUrl = normalizeCoverUrl(hit ? hit.coverUrl : cached[i]?.coverUrl);
     return coverUrl ? [{ position: i, coverUrl }] : [];
   });
   if (updates.length === 0) return songs;

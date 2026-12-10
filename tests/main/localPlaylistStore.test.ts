@@ -207,13 +207,37 @@ describe('localPlaylistStore — 本地歌单存储', () => {
       'netease',
       '2024-01-04T00:00:00.000Z',
     );
-    expect(repeat).toEqual({ added: 0, updated: 2 });
+    expect(repeat).toEqual({ added: 0, updated: 1 });
     const songs = store.songs('x');
     expect(songs).toHaveLength(4);
     expect(songs.find((s) => s.sourceSongId === 's1')?.title).toBe('晴天（再修正）');
     expect(
       songs.find((s) => s.sourcePlatform === 'qqmusic' && s.sourceSongId === 's1')?.title,
     ).toBe('晴天（修正）');
+  });
+
+  it('增量写入：内容完全不变的重复歌曲不计 updated', () => {
+    store.create('x', '歌单', '2024-01-01T00:00:00.000Z');
+    store.upsertSongs(
+      'x',
+      [
+        { title: '晴天', artist: '周杰伦', sourceSongId: 's1' },
+        { title: '稻香', artist: '周杰伦', sourceSongId: 's2' },
+      ],
+      'netease',
+      '2024-01-02T00:00:00.000Z',
+    );
+    const repeat = store.upsertSongs(
+      'x',
+      [
+        { title: '晴天', artist: '周杰伦', sourceSongId: 's1' },
+        { title: '稻香', artist: '周杰伦', sourceSongId: 's2' },
+      ],
+      'netease',
+      '2024-01-03T00:00:00.000Z',
+    );
+    expect(repeat).toEqual({ added: 0, updated: 0 });
+    expect(store.songs('x')).toHaveLength(2);
   });
 
   it('一个平台歌单只归属一个本地歌单：重复登记到别处视为改派', () => {

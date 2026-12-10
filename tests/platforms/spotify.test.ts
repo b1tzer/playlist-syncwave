@@ -189,6 +189,20 @@ describe('SpotifyAdapter — 官方 Web API', () => {
     expect(songs[0]).toMatchObject({ id: 'track-1', title: '晴天', artist: '周杰伦' });
   });
 
+  it('歌单歌曲：ISRC 与专辑 id、歌手 id 填入 identifiers', async () => {
+    const { handler } = makeHandler((_method, url) => {
+      expect(url.pathname).toBe('/v1/playlists/pl-1/tracks');
+      return json({ items: [{ track: TRACK }] });
+    });
+    const adapter = new SpotifyAdapter(handler, {});
+    const songs = await adapter.getPlaylistSongs(credential(), 'pl-1');
+    expect(songs[0].identifiers).toEqual({
+      isrc: 'TWA531234567',
+      albumId: 'album-1',
+      singerIds: ['artist-1'],
+    });
+  });
+
   it('写接口：建单 / 加歌（uris 前缀）/ 删除 / 重命名', async () => {
     const { handler, calls } = makeHandler((_method, url, _body) => {
       if (url.pathname === '/v1/me/playlists') return json({ id: 'new-pl' });

@@ -330,7 +330,12 @@ export default function LocalPlaylistPanel() {
 
   const handleMenuSync = async (playlist: LocalPlaylist, targetPlatform: string) => {
     try {
-      await syncPlaylist(playlist, await fetchSongs(playlist.id), targetPlatform);
+      const songs = await fetchSongs(playlist.id);
+      if (songs.length === 0) {
+        notify('warning', t('playlist.emptySyncSource'));
+        return;
+      }
+      await syncPlaylist(playlist, songs, targetPlatform);
     } catch (e) {
       log.error('local-playlist.sync-fetch-failed', '读取本地歌单歌曲失败', e, { id: playlist.id });
       notify('error', t('localPlaylist.songsFailed'));
@@ -339,7 +344,12 @@ export default function LocalPlaylistPanel() {
 
   const handleMenuExport = async (playlist: LocalPlaylist, format: 'm3u' | 'csv') => {
     try {
-      await exportPlaylist(playlist, await fetchSongs(playlist.id), format);
+      const songs = await fetchSongs(playlist.id);
+      if (songs.length === 0) {
+        notify('warning', t('playlist.emptySyncSource'));
+        return;
+      }
+      await exportPlaylist(playlist, songs, format);
     } catch (e) {
       log.error('local-playlist.export-fetch-failed', '读取本地歌单歌曲失败', e, {
         id: playlist.id,

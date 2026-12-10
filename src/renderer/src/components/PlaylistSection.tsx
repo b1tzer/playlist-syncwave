@@ -442,20 +442,28 @@ export default function PlaylistSection() {
     setManaging(true);
     try {
       let saved = 0;
+      let added = 0;
+      let updated = 0;
       for (const p of playlists) {
         const result = await window.electronAPI.localPlaylists.importPlatformPlaylist(
           active,
           p,
           undefined,
         );
-        if (result) saved++;
+        if (result) {
+          saved++;
+          added += result.added;
+          updated += result.updated;
+        }
       }
       log.info('playlist.saved-local-many', '批量保存到本地完成', {
         platform: active,
         saved,
         total: playlists.length,
+        added,
+        updated,
       });
-      notify('success', t('playlist.savedToLocalMany', { count: saved }));
+      notify('success', t('playlist.savedToLocalMany', { count: saved, added, updated }));
     } catch (e) {
       log.error('playlist.save-local-many-failed', '批量保存到本地失败', e, { platform: active });
       notifyError(e, t('playlist.saveToLocalFailed'));

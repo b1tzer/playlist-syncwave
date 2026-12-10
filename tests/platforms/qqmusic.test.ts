@@ -285,6 +285,34 @@ describe('QqMusicAdapter — serverless HTTP 映射', () => {
     expect(calls[0].headers.get('x-qq-session')).toBe('tok');
   });
 
+  it('歌单歌曲映射：songMid 与 albumId 填入 identifiers', async () => {
+    const { handler } = makeHandler((_, url) => {
+      expect(url.pathname).toBe('/user/playlist-detail');
+      return json({
+        code: 200,
+        songs: [
+          {
+            songid: '97773',
+            songmid: '002J4U1g0vLzJ3',
+            songname: '晴天',
+            singer: [{ name: '周杰伦', mid: 'mid-zhou' }],
+            albumname: '叶惠美',
+            album: { id: 'alb-1', mid: 'albmid-1' },
+            interval: 269,
+          },
+        ],
+      });
+    });
+    const adapter = new QqMusicAdapter(handler, env);
+    const songs = await adapter.getPlaylistSongs('tok', '111');
+    expect(songs[0].identifiers).toEqual({
+      songMid: '002J4U1g0vLzJ3',
+      albumId: 'alb-1',
+      albumMid: 'albmid-1',
+      singerIds: ['mid-zhou'],
+    });
+  });
+
   it('创建歌单：POST body { name }，新协议顶层 tid 返回新歌单 ID', async () => {
     const { handler, calls } = makeHandler((method, url, body) => {
       expect(method).toBe('POST');

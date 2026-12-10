@@ -572,7 +572,8 @@ function mapSong(item: JsonObject): PlatformSong {
   const attrs = asObject(item.attributes);
   const playParams = asObject(attrs.playParams);
   const catalogId = pickString(playParams.catalogId);
-  const librarySongId = catalogId ? pickString(item.id) : undefined;
+  // 无 catalog id 时退回条目 id：条目 id 本身就是资料库歌曲 id，不能为空
+  const librarySongId = pickString(item.id);
   const identifiers = {
     librarySongId,
     albumId: pickString(playParams.albumId),

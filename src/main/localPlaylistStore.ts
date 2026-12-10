@@ -397,13 +397,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_local_playlist_sources_unique_source
       withTransaction(db, () => {
         const existing = db
           .prepare(
-            `SELECT position, source_song_id FROM local_playlist_songs
+            `SELECT position, source_song_id, title, artist, album, duration_ms,
+                    identifiers, cover_url
+             FROM local_playlist_songs
              WHERE playlist_id = ? AND source_platform = ? ORDER BY position`,
           )
-          .all(id, platform) as Array<{ position: number; source_song_id: string | null }>;
+          .all(id, platform) as Array<{
+            position: number;
+            source_song_id: string | null;
+            title: string;
+            artist: string;
+            album: string | null;
+            duration_ms: number | null;
+            identifiers: string | null;
+            cover_url: string | null;
+          }>;
         const positions = new Map<string, number>();
+        const current = new Map<number, (typeof existing)[number]>();
         for (const row of existing) {
           if (row.source_song_id) positions.set(row.source_song_id, row.position);
+          current.set(row.position, row);
         }
         const update = db.prepare(
           `UPDATE local_playlist_songs
@@ -426,17 +439,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_local_playlist_sources_unique_source
           const key = song.sourceSongId;
           const position = key ? positions.get(key) : undefined;
           if (position !== undefined) {
-            update.run(
-              song.title,
-              song.artist,
-              song.album ?? null,
-              song.durationMs ?? null,
-              song.identifiers ? JSON.stringify(song.identifiers) : null,
-              song.coverUrl ?? null,
-              id,
-              position,
-            );
-            updated += 1;
+            const prev = current.get(position)!;
+            const identifiersJson = song.identifiers ? JSON.stringify(song.identifiers) : null;
+            // 命中既有 id 但字段无变化时不写库、不计 updated：内容不变的二次保存应报“更新 0 首”
+            const changed =
+              prev.title !== song.title ||
+              prev.artist !== song.artist ||
+              (prev.album ?? null) !== (song.album ?? null) ||
+              (prev.duration_ms ?? null) !== (song.durationMs ?? null) ||
+              (prev.identifiers ?? null) !== identifiersJson ||
+              (prev.cover_url ?? null) !== (song.coverUrl ?? null);
+            if (changed) {
+              update.run(
+                song.title,
+                song.artist,
+                song.album ?? null,
+                song.durationMs ?? null,
+                identifiersJson,
+                song.coverUrl ?? null,
+                id,
+                position,
+              );
+              updated += 1;
+            }
           } else {
             insert.run(
               id,

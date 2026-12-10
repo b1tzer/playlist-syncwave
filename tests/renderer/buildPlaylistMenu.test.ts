@@ -141,4 +141,58 @@ describe('buildPlaylistMenuEntries — 右键菜单构造', () => {
     expect(entries[0].type).toBe('item');
     expect(entries[entries.length - 1].type).toBe('item');
   });
+
+  it('syncDisabled 时所有平台同步目标置灰，导出/删除不受影响', () => {
+    const entries = buildPlaylistMenuEntries({
+      ...base,
+      single: true,
+      canDelete: true,
+      syncDisabled: true,
+      onSync: () => {},
+      onExport: () => {},
+      onDelete: () => {},
+    });
+    const byId = (id: string) => entries.find((e) => e.type === 'item' && e.id === id);
+    expect(byId('sync-qqmusic')).toMatchObject({ disabled: true });
+    expect(byId('sync-applemusic')).toMatchObject({ disabled: true });
+    expect(byId('export-m3u')).toMatchObject({ disabled: false });
+    // 删除项本身不带 disabled 属性（即不置灰）
+    expect((byId('delete') as { disabled?: boolean } | undefined)?.disabled).toBeFalsy();
+  });
+
+  it('exportDisabled 时两个导出项置灰，同步目标不受影响', () => {
+    const entries = buildPlaylistMenuEntries({
+      ...base,
+      single: true,
+      canDelete: true,
+      exportDisabled: true,
+      onSync: () => {},
+      onExport: () => {},
+      onDelete: () => {},
+    });
+    const byId = (id: string) => entries.find((e) => e.type === 'item' && e.id === id);
+    expect(byId('export-m3u')).toMatchObject({ disabled: true });
+    expect(byId('export-csv')).toMatchObject({ disabled: true });
+    expect(byId('sync-qqmusic')).toMatchObject({ disabled: false });
+    expect(byId('sync-applemusic')).toMatchObject({ disabled: false });
+  });
+
+  it('syncDisabled 与 exportDisabled 同时生效（空歌单）', () => {
+    const entries = buildPlaylistMenuEntries({
+      ...base,
+      single: true,
+      canDelete: true,
+      syncDisabled: true,
+      exportDisabled: true,
+      onSync: () => {},
+      onExport: () => {},
+      onDelete: () => {},
+    });
+    const byId = (id: string) => entries.find((e) => e.type === 'item' && e.id === id);
+    expect(byId('sync-qqmusic')).toMatchObject({ disabled: true });
+    expect(byId('export-m3u')).toMatchObject({ disabled: true });
+    expect(byId('export-csv')).toMatchObject({ disabled: true });
+    // 重命名项本身不带 disabled 属性（即不置灰）
+    expect((byId('rename') as { disabled?: boolean } | undefined)?.disabled).toBeFalsy();
+  });
 });

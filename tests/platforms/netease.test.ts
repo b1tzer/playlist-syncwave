@@ -229,6 +229,35 @@ describe('NeteaseAdapter — 映射契约', () => {
     ]);
   });
 
+  it('歌单歌曲映射：专辑 id、原曲 id、别名填入 identifiers', async () => {
+    const api = makeApi({
+      playlist_detail: async () => ({
+        body: {
+          playlist: {
+            tracks: [
+              {
+                id: 7,
+                name: '晴天',
+                ar: [{ id: 6452, name: '周杰伦' }],
+                al: { id: 14415, name: '叶惠美', picUrl: 'http://p1.music.126.net/x.jpg' },
+                dt: 269000,
+                originSongSimpleData: { songId: 12345 },
+                alia: ['晴天（Live）'],
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const songs = await new NeteaseAdapter(api).getPlaylistSongs('c', '1');
+    expect(songs[0].identifiers).toEqual({
+      albumId: '14415',
+      singerIds: ['6452'],
+      originSongId: '12345',
+      aliases: ['晴天（Live）'],
+    });
+  });
+
   it('搜索映射与 limit/offset 透传（offset 按页码换算）', async () => {
     const fn = vi.fn(async () => ({ body: { result: { songs: [] } } }));
     const adapter = new NeteaseAdapter(makeApi({ cloudsearch: fn }));

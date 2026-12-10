@@ -318,7 +318,7 @@ export default function SongList({
         )}
         {showHeader && !(selectable && selectedIds.size > 0) && (
           <li
-            aria-hidden
+            aria-hidden={selectable ? undefined : true}
             className="sticky top-0 z-10 flex items-center gap-3 bg-surface-container px-4 py-1.5 font-label-sm text-label-sm text-on-surface-variant"
           >
             {showIndex && (
@@ -336,6 +336,16 @@ export default function SongList({
               </span>
             )}
             {renderAction && <span className="w-9 shrink-0" />}
+            {selectable && (
+              <button
+                type="button"
+                onClick={toggleAll}
+                disabled={allSelected}
+                className="shrink-0 rounded-md px-2 py-0.5 transition-colors hover:bg-surface-container-high disabled:opacity-40"
+              >
+                {t('song.selectAll')}
+              </button>
+            )}
           </li>
         )}
         {songs.map((s, i) => {

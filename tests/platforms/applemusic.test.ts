@@ -281,6 +281,38 @@ describe('AppleMusicAdapter — 社区路径 HTTP 映射', () => {
     ]);
   });
 
+  it('歌单歌曲：playParams.albumId 填入 identifiers', async () => {
+    const track = {
+      ...TRACK,
+      attributes: {
+        ...TRACK.attributes,
+        playParams: { catalogId: '97773', albumId: 'alb-1' },
+      },
+    };
+    const { handler } = makeHandler((_method, url) => {
+      expect(url.pathname).toBe('/v1/me/library/playlists/p.ABC123/tracks');
+      return json({ data: [track] });
+    });
+    const adapter = new AppleMusicAdapter(handler, {});
+    const songs = await adapter.getPlaylistSongs(cred(), 'p.ABC123');
+    expect(songs[0].identifiers).toEqual({ librarySongId: 'i.LIB1', albumId: 'alb-1' });
+  });
+
+  it('歌单歌曲：无 catalogId 时退回条目 id，identifiers 只留 librarySongId', async () => {
+    const track = {
+      ...TRACK,
+      attributes: { ...TRACK.attributes, playParams: undefined },
+    };
+    const { handler } = makeHandler((_method, url) => {
+      expect(url.pathname).toBe('/v1/me/library/playlists/p.ABC123/tracks');
+      return json({ data: [track] });
+    });
+    const adapter = new AppleMusicAdapter(handler, {});
+    const songs = await adapter.getPlaylistSongs(cred(), 'p.ABC123');
+    expect(songs[0].id).toBe('i.LIB1');
+    expect(songs[0].identifiers).toEqual({ librarySongId: 'i.LIB1' });
+  });
+
   it('搜索：清洗 " - " 分隔符、走 catalog 端点、storefront 自动获取', async () => {
     const { handler, calls } = makeHandler((_method, url) => {
       if (url.pathname === '/v1/me/storefront') return json(STOREFRONT);

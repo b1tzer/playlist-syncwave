@@ -81,13 +81,13 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 - **网易云**：`NeteaseCloudMusicApi`（CJS + 内联 createRequire）；连续快搜触发 405 风控，限速 + 指数退避重试；`/login/qr/*` 扫码登录；歌单列表过滤 `specialType=5` 与 `subscribed=true`，仅显示自有歌单；写接口 `playlist_name_update` / `playlist_delete` / `playlist_track_delete`；`PlatformPlaylist` 带 `webUrl`（music.163.com）与 `appUrl`（orpheus://）；翻唱/改编条目歌手 `ar[].id` 上游恒 0（实测确认），过滤不进入 `singerIds`，点击回退名字搜索（百科服务层 `isValidEntityId` 再兜底拦截 "0"）
 - **QQ音乐**：`@yakult-green-tea/qq-music-api` **Node 模式**（主进程加载包根模块启动内置 Koa 服务，含 MQTT，动态空闲端口，handler 转发 127.0.0.1:端口）；serverless 模式不支持 qqmusic 通道；`/login/qr/*`（key/create/check）为 **GET**（Node 模式 POST 会 405）；三通道扫码（qqmusic/wechat/qq）；`QQ_SESSION_SECRET` 与会话文件持久化到 userData；写操作每批 ≤100；`webUrl`（y.qq.com）与 `appUrl`（qqmusic://）；genre 字段上游恒 0，映射为 undefined，不调用 `/song/genre`
 - **酷狗**：`kugoumusicapi` **库模式**（createRequire 直调扁平函数，不启动 HTTP 服务）；token 与设备指纹（guid/mid/dev/dfid）绑定，持久化到 `userData/kugou-device.json`，删除后登录失效；歌单过滤 `type=1`（收藏他人），`is_mine` 恒 0 不可用；歌曲拉取双路径（自建走云歌单 listid、收藏走公开歌单 global_collection_id，空则回退）；搜索 `v2/search/song` 的 `data.lists` 为 flat 歌曲数组（兼容嵌套协议），`error_code=1002` 判为限流；加歌 `名称|hash|album_id|mixsongid`、删歌按 fileid；标题 `<em>` 高亮需剥离，`timelen` 微秒脏值需换算
-- **Apple Music**：社区路径（网页前端 developer token `iss=AMPWebPlay` + 登录 cookie 的 `media-user-token`）；读接口 `api.music.apple.com`，写接口必须 `amp-api.music.apple.com`（删除在官方主机固定 401）；无「移除歌曲」端点（UI 隐藏）；建单/加曲单次上限 100、分批写入，新建歌单 404 时 1.5s 重试一次；catalog search limit ≤25，搜索词把 ` - ` 替换为空格；官方 API 无用户资料接口，`userId` 为 storefront 地区码；网页登录 cookie 到手即落最小凭证并广播 `pending: true` 临时登录态，昵称（`profileSelector`）与账户页 Apple ID 邮箱（`accountProbe`）在隐藏窗口后台串行补全后经 `accounts:changed` 刷新；邮箱属 PII，仅存本地加密凭证，日志不记录
+- **Apple Music**：社区路径（网页前端 developer token `iss=AMPWebPlay` + 登录 cookie 的 `media-user-token`）；读接口 `api.music.apple.com`，写接口必须 `amp-api.music.apple.com`（删除在官方主机固定 401）；无「移除歌曲」端点（批量删除按钮置灰 + 悬浮提示原因）；建单/加曲单次上限 100、分批写入，新建歌单 404 时 1.5s 重试一次；catalog search limit ≤25，搜索词把 ` - ` 替换为空格；官方 API 无用户资料接口，`userId` 为 storefront 地区码；网页登录 cookie 到手即落最小凭证并广播 `pending: true` 临时登录态，昵称（`profileSelector`）与账户页 Apple ID 邮箱（`accountProbe`）在隐藏窗口后台串行补全后经 `accounts:changed` 刷新；邮箱属 PII，仅存本地加密凭证，日志不记录
 - **Spotify**：官方 Web API 自实现（无第三方库）。登录为 OAuth 2.0 Authorization Code + PKCE 桌面标准流（`webLoginPrepare` 生成 verifier/challenge → 主进程 `beginOAuthLogin` 拦截 `redirectUri` 导航提取授权码 → `webLoginSetup` 换 token）；client id 为 `src/platforms/spotify/index.ts` 的 `CLIENT_ID` 常量（需去 dashboard 注册替换），回调 `http://127.0.0.1:8898/callback` 无需真实可达；scope 含读写歌单 + 读邮箱。凭证 JSON 含 access/refresh token 与过期时间，access token 过期自动刷新（提前 60s 判定），401 强制刷新重试一次；刷新后的新凭证经 keepAlive 持久化。歌曲带官方 ISRC（`external_ids.isrc` → `identifiers.isrc`），搜索 `GET /v1/search?type=track`（limit 上限 50 已夹取）、建单 `POST /v1/me/playlists`（上限 11000 歌单）、加/删歌 `POST/DELETE /v1/playlists/{id}/tracks`（uris 批量 ≤100）、删单 = 取消关注。429 判限流，其余错误带状态码供可重试分类；中国区账号不可用，需可访问 spotify.com 的网络环境
 - **咪咕音乐**：H5 接口自实现（端点与参数来自社区库接口清单 + 实测响应样本）。登录为手机号 + 短信验证码（`loginType: 'sms'`，渲染层新增表单弹窗；passport 动态密码通道，手机号/验证码经 RSA PKCS#1 加密表单——公钥来自 `POST passport.migu.cn/password/publickey` 的 hex modulus/exponent，`migu/rsa.ts` 组 PEM 后用 node:crypto 加密）；passport token 经 `token-validate` 换 pacmtoken（Set-Cookie 回读）。凭证即 pacmtoken 字符串，业务请求 Cookie 注入、上游经 Set-Cookie 轮换新 token（适配器回读暂存，keepAlive 交还主进程持久化）。读接口实测：搜索 `/bmw/search/song/v1.0`（`data.items[].song`）、歌单歌曲 `/MIGUM3.0/resource/playlist/song/v2.0`（`data.songList`）、我的歌单 `/user/h5/my-music-list/v1.0`；写接口（建单 `/pc/open/api/music-list/add/v2.0`、加歌 `/pc/user/api/add-music-list-song/v1.0`、改名/删歌 `/pc/user/h5-import-musiclist/v1.0`、删单 `deleteMusicList.do`）来自社区库清单，**待真机账号实测**；登录态校验走 `mgateway/api/checkPacMtoken`，昵称经 `queryUserInfo` 宽松解析（抓不到回退「咪咕用户」）；封面相对路径拼 `d.musicapp.migu.cn`，时长秒→毫秒
 
 ### 3.4 歌单、缓存与数据层
 - 歌单管理：重命名（内联编辑）、删除（两步确认）、增删歌曲，`capabilities.write` 平台才显示管理操作；本地歌单库（事务化整单替换/追加/按位删除重排，无需登录）；导入 m3u/m3u8/csv/txt/lrc/json（5MB 上限、去 BOM），导出 m3u/csv；平台与本地歌单列表共用唯一模板 `PlaylistList.tsx`（行结构、封面 / 单行名称 / 歌曲数、来源平台 logo、选中配色、错峰入场动效与行内重命名都在模板内），样式常量在 `playlistRowStyles.ts`、长文本在 `MarqueeText.tsx`，调用方只传数据与回调；平台标识在所有区域只显示 `PlatformLogo`，平台名称仅保留在 `title`/`alt`、右键菜单文字描述与必要说明文案中（平台切换、账号卡片、同步目标、文本导入、同步历史、扫码弹窗统一；右键菜单文案保持原样）
-- 歌曲列表 `SongList.tsx`：`showHeader` 开启时渲染「# / 歌名 / 歌手 / 专辑 / 时长」固定表头（列宽与数据行对齐、整列缺失同步隐藏、行尾操作列等宽占位）；封面缺失回退音符图标；超长文本 marquee 裁剪；`selectable` 可选开启鼠标多选（无复选框：点击行切换选中、Shift 点选锚点到当前行整段连选、按下拖动超 5px 后按经过行整段框选并抑制一次 click；选中高亮与歌单列表一致用 `transition-colors` 渐变），列头在选中后切换为「已选 N 首 / 全选 / 取消选择 / 删除所选」文字工具条，一次 IPC 批量删除；平台歌单按 `removeSongs` 能力置灰并悬浮显示原因，本地歌单按 position 批量删除后同步重排序号；搜索结果与同步历史不开多选
+- 歌曲列表 `SongList.tsx`：`showHeader` 开启时渲染「# / 歌名 / 歌手 / 专辑 / 时长」固定表头（列宽与数据行对齐、整列缺失同步隐藏、行尾操作列等宽占位）；封面缺失回退音符图标；超长文本 marquee 裁剪；`selectable` 可选开启鼠标多选（无复选框：点击行切换选中、Shift 点选锚点到当前行整段连选、按下拖动超 5px 后按经过行整段框选并抑制一次 click；选中高亮与歌单列表一致用 `transition-colors` 渐变），列头在选中后切换为「已选 N 首 / 全选 / 取消选择 / 删除所选」文字工具条，未选中时列头也提供全选入口，一次 IPC 批量删除；平台歌单按 `removeSongs` 能力置灰并悬浮显示原因，本地歌单按 position 批量删除后同步重排序号；搜索结果与同步历史不开多选
 - 歌单选择：`usePlaylistMultiSelect.ts` 统一实现拖拽框选（5px 阈值、锚点→当前行）、Cmd/Ctrl+单击切换，已选计数/清除用 `PlaylistSelectionStatus.tsx`；右键菜单由 `buildPlaylistMenu.tsx` 统一构造公共项（重命名/同步到/导出/删除），「新建歌单」仅列表空白区右键显示（行右键 stopPropagation 不显示），平台专属项（打开链接）走 `extraItems`，「同步到本地」经 `localSync` 参数排在所有平台目标之前（应用 logo，单选弹目标选择、多选逐个保存为新本地歌单），删除确认统一 `PlaylistDeleteDialog.tsx`，本地按平台同等对待；菜单渲染仍用 `ContextMenu.tsx`；新建歌单内联表单在 `PlaylistList.tsx` 统一渲染，本地不再有右上角独立新建按钮，平台新建通过 `platform:playlist-create` 调适配器（六平台均实现），本地走 `local-playlist:create`（portal 挂载、视口翻转定位、键盘导航、滚动/resize 关闭、role/aria）；多选支持「同步到」各平台（每个歌单各自同步、各建各的目标歌单，不合并；并行准备后并发发起独立任务，待确认会话先到先弹排队）与「同步到本地」，单选另含重命名/应用打开/浏览器打开（scheme 白名单 http/https/orpheus/qqmusic）；本地歌单列表右键复用同一菜单，含重命名、按目标歌单同步到（已登录且可写平台）、导出 m3u/csv、删除（两步确认），无歌曲时同步/导出项禁用，同步中或待确认时同步项禁用
 - 添加歌曲搜索：`page` 参数贯通适配器和 IPC，六平台分页映射（酷狗 page/pagesize、QQ page 单页 20、网易云 offset=(page-1)*limit、Apple catalog offset、Spotify offset、咪咕 pageNo）；渲染层单页 20 条，`LoadMoreSentinel` 提前 200px 预取；按钮三态（添加 / 添加中 / 已添加禁用）；面板失焦收起；`SongSearchResults` 在平台歌单与本地歌单两处复用；歌单卡片歌曲数增删后就地 ±1
 - 异常与加载：所有异常统一走 `renderer/src/utils/notifyError.ts` 右上角 toast（平台中文文案作详情、代码性报错过滤为通用标题），无组件内联错误条；歌单列表/歌曲拉取 30s 超时；超 3s 文案切「网络较慢，正在获取中…」并保持转圈，loading 区域居中
@@ -125,7 +125,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 |---|---|
 | `npm run typecheck` | 通过（无错误） |
 | `npm run lint` | 通过（无错误） |
-| `npm run test` | 58 个测试文件、666 项测试全部通过（另 9 项真实网络验证，`LIVE_VERIFY=1 npx vitest run tests/live` 时运行） |
+| `npm run test` | 62 个测试文件、704 项测试全部通过（另 1 个 live 文件跳过、9 项真实网络验证，`LIVE_VERIFY=1 npx vitest run tests/live` 时运行） |
 | `npm run build` | 通过（主进程 / preload / renderer 均产出） |
 
 **代码事实核对**（文档与代码同步基准）：
@@ -140,7 +140,7 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 | 缓存常量 | 列表 TTL 10min / 歌曲 TTL 30min / 令牌桶 3 个、10s 补 1 | `src/core/cachePolicy.ts:18-37` |
 | 同步调优 | 默认 0.6 / 2 / 500ms；预设 0.45 / 0.6 / 0.75 | `src/core/sync/tuning.ts:17-40` |
 | 更新源 | GitHub Releases（唯一源） | `electron-builder.yml:26-32`、`src/main/updater.ts:14-15` |
-| 测试数 | 603（+9 项 live 真实网络验证，需 `LIVE_VERIFY=1`） | `npm run test` 输出 |
+| 测试数 | 704（+9 项 live 真实网络验证，需 `LIVE_VERIFY=1`） | `npm run test` 输出 |
 
 **构建**：本地未执行 `electron-builder` 打包；tag 推送后由发布工作流在 CI 完成三平台未签名构建、更新元数据生成与 draft release（见第 8 节，尚未执行）。
 
@@ -181,12 +181,14 @@ tests/             # Vitest 单元测试（core/main/platforms/renderer）
 - [x] 酷狗/网易云仅显示自有歌单；固定表头列宽对齐、缺失列同步隐藏
 - [x] 拖拽框选、多选右键「同步到」、右键菜单键盘导航 / 边缘翻转 / 滚动关闭 / 浅色主题阴影
 - [x] 文件导入（m3u/csv/txt/lrc/json）与导出（m3u/csv）
-- [ ] v0.2 新增：四平台歌单右键「保存到本地歌单」均成功，歌曲顺序/数量与平台一致，本地歌单面板自动刷新
-- [ ] v0.2 新增：导出后本地歌单保留来源平台 id 与次级唯一标识（网易云 albumId/原曲 id、QQ mid、酷狗 fileid/mixsongid/album_id、Apple librarySongId），日志无原始凭证
-- [ ] v0.2 新增：导入的本地歌单显示平台封面；手工歌单首次添加带封面歌曲后显示派生封面；封面不可达时回退占位图标
-- [ ] v0.2 新增：同一平台歌单多次保存到本地不会重复建单，第二次仅提示新增/更新数量且歌曲不重复；合并到已有歌单后本地列表显示两个平台 logo
-- [ ] v0.2 新增：本地歌单右键菜单的重命名、同步到、导出 m3u/csv、删除均作用于右键目标歌单（非当前选中项），无歌曲时同步/导出禁用
-- [ ] v0.2 新增：平台歌单与本地歌单的歌曲列表均可用鼠标点选/Shift 连选/拖拽多选/全选并一次批量删除，Apple Music 无删除端点时批量按钮置灰并提示原因；删除后剩余歌曲序号与歌单歌曲数正确
+- [x] v0.2 新增：六平台歌单右键「保存到本地歌单」均成功，首次保存歌曲顺序/数量与平台一致，本地歌单面板自动刷新（重复保存走增量规则：旧顺序保留、上游已删歌曲不移除）
+- [x] v0.2 新增：导出后本地歌单保留来源平台 id 与次级唯一标识（网易云 albumId/原曲 id、QQ mid、酷狗 fileid/mixsongid/album_id、Apple librarySongId、Spotify isrc），日志无原始凭证
+- [x] v0.2 新增：导入的本地歌单显示平台封面；手工歌单首次添加带封面歌曲后显示派生封面；封面不可达时回退占位图标
+- [x] v0.2 新增：同一平台歌单多次保存到本地不会重复建单，第二次仅提示新增/更新数量且歌曲不重复（内容不变的二次保存更新计 0）；合并到已有歌单后本地列表显示两个平台 logo
+- [x] v0.2 新增：本地歌单右键菜单的重命名、同步到、导出 m3u/csv、删除均作用于右键目标歌单（非当前选中项），无歌曲时同步/导出禁用
+- [x] v0.2 新增：平台歌单与本地歌单的歌曲列表均可用鼠标点选/Shift 连选/拖拽多选/全选并一次批量删除，Apple Music 无删除端点时批量按钮置灰并提示原因；删除后剩余歌曲序号与歌单歌曲数正确（列头未选中时也有全选入口）
+
+> 注（2026-12-10）：以上 6 项按代码审计 + 自动化测试勾选，未经真机人工验收；网易云大歌单截断、QQ 5000 首上限等仍需真机验证。
 
 **设置与缓存**
 - [x] 主题三态（浅色 / 深色 / 跟随系统）随系统切换，重启后保持；原生菜单与界面一致

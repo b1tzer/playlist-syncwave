@@ -202,6 +202,15 @@ describe('MiguAdapter — H5 接口', () => {
     expect(songs[0]).toMatchObject({ id: '600902000001099154', title: '木乃伊' });
   });
 
+  it('歌单歌曲：albumId 与 singerIds 填入 identifiers', async () => {
+    const { handler } = makeHandler(() =>
+      json({ code: '000000', data: { totalCount: 1, songList: [SONG] } }),
+    );
+    const adapter = new MiguAdapter(handler, {});
+    const songs = await adapter.getPlaylistSongs('pacm-1', '225158198');
+    expect(songs[0].identifiers).toEqual({ albumId: '8343', singerIds: ['266'] });
+  });
+
   it('写接口：建单/加歌/重命名/删歌请求体与端点', async () => {
     const { handler, calls } = makeHandler((_method, url, _body) => {
       if (url.pathname === '/pc/open/api/music-list/add/v2.0') {

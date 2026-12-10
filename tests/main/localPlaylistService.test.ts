@@ -189,4 +189,87 @@ describe('localPlaylistService — 唯一标识与封面字段校验', () => {
     expect(merged.playlist.sources?.map((s) => s.platform).sort()).toEqual(['netease', 'qqmusic']);
     expect(store.list()).toHaveLength(1);
   });
+
+  it('Spotify isrc 透传保留：导出后读回仍有 isrc', () => {
+    const created = createLocalPlaylist(
+      'Spotify 歌单',
+      [
+        {
+          title: 'Song A',
+          artist: 'Artist A',
+          sourcePlatform: 'spotify',
+          sourceSongId: 'spotify:track:abc',
+          identifiers: { isrc: 'USRC1234567', albumId: 'al1', singerIds: ['ar1'] },
+        },
+      ],
+      { platform: 'spotify', playlistId: 'sp1' },
+    );
+    expect(store.songs(created!.id)[0].identifiers).toEqual({
+      isrc: 'USRC1234567',
+      albumId: 'al1',
+      singerIds: ['ar1'],
+    });
+  });
+
+  it('内容不变的二次同步 updated 计 0', () => {
+    const first = syncPlatformPlaylistToLocal(
+      '同步歌单',
+      [{ title: '晴天', artist: '周杰伦', sourceSongId: 's1' }],
+      { platform: 'netease', playlistId: 'p1' },
+    );
+    expect(first.created).toBe(true);
+    expect(first.added).toBe(1);
+    const second = syncPlatformPlaylistToLocal(
+      '同步歌单',
+      [{ title: '晴天', artist: '周杰伦', sourceSongId: 's1' }],
+      { platform: 'netease', playlistId: 'p1' },
+    );
+    expect(second.created).toBe(false);
+    expect(second.added).toBe(0);
+    expect(second.updated).toBe(0);
+  });
+
+  it('重复同步：平台歌单本身无封面时从歌曲派生歌单封面', () => {
+    const first = syncPlatformPlaylistToLocal(
+      '同步歌单',
+      [{ title: '晴天', artist: '周杰伦', sourceSongId: 's1' }],
+      { platform: 'netease', playlistId: 'p1' },
+    );
+    expect(first.playlist.coverUrl).toBeUndefined();
+    const second = syncPlatformPlaylistToLocal(
+      '同步歌单',
+      [
+        {
+          title: '晴天',
+          artist: '周杰伦',
+          sourceSongId: 's1',
+          coverUrl: 'https://p1.example/s1.jpg',
+        },
+      ],
+      { platform: 'netease', playlistId: 'p1' },
+    );
+    expect(second.playlist.coverUrl).toBe('https://p1.example/s1.jpg');
+    expect(second.playlist.coverSource).toBe('song');
+  });
+
+  it('存量导入歌单的歌曲：缓存顺序错位时按来源 id 回填封面，不错配', () => {
+    const created = createLocalPlaylist(
+      '旧导入歌单',
+      [
+        { title: '歌一', artist: '歌手', sourceSongId: 'id-1' },
+        { title: '歌二', artist: '歌手', sourceSongId: 'id-2' },
+      ],
+      { platform: 'netease', playlistId: '12345' },
+    );
+    // 缓存顺序与本地不一致（本地删歌/重排后的典型情形）
+    state.cacheSongs = [
+      { id: 'id-2', coverUrl: 'https://p1.example/s2.jpg' },
+      { id: 'id-1', coverUrl: 'https://p1.example/s1.jpg' },
+    ];
+    const songs = getLocalPlaylistSongs(created!.id);
+    expect(songs.map((s) => s.coverUrl)).toEqual([
+      'https://p1.example/s1.jpg',
+      'https://p1.example/s2.jpg',
+    ]);
+  });
 });
