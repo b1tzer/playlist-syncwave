@@ -17,10 +17,11 @@ const API_HOST = 'https://api.spotify.com';
 /** OAuth token 端点 */
 const TOKEN_HOST = 'https://accounts.spotify.com';
 /**
- * Spotify 应用凭据：需在 https://developer.spotify.com/dashboard 注册应用后填入 client id，
- * 并在应用设置里把 REDIRECT_URI 加入 Redirect URIs。
+ * Spotify 应用凭据：Playlist-SyncWave 应用（账号 Wk，2026-12-10 在
+ * https://developer.spotify.com/dashboard 注册），回调已加入 Redirect URIs。
+ * Client ID 不是密钥，可随代码提交；Client Secret 绝不写入代码。
  */
-const CLIENT_ID = 'REPLACE_WITH_SPOTIFY_CLIENT_ID';
+const CLIENT_ID = '3b825766d9d941ca9c859693b065062d';
 /** 本地拦截用回调地址（无需真实可达，主进程在窗口导航时拦截提取授权码） */
 const REDIRECT_URI = 'http://127.0.0.1:8898/callback';
 /** 登录授权 scope：读写歌单 + 读取邮箱（账号页展示登录邮箱） */

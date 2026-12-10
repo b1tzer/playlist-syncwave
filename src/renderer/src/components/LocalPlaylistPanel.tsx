@@ -298,6 +298,7 @@ export default function LocalPlaylistPanel() {
         artist: s.artist || undefined,
         album: s.album,
         durationMs: s.durationMs,
+        isrc: s.identifiers?.isrc,
       });
     }
     log.info('local-playlist.sync-to', '从本地歌单发起同步', {

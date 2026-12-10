@@ -295,6 +295,9 @@ export async function runSyncPipeline(args: RunSyncPipelineArgs): Promise<SyncRe
   const adapter = await resolveAdapter(platform);
 
   const target: SyncTarget = {
+    // Spotify 搜索支持 `isrc:` 精确查询：引擎先试 ISRC 精确命中，无命中再回落；
+    // 其余平台不置此项，行为不变。
+    supportsIsrcSearch: platform === 'spotify',
     searchSongs: (keyword, limit) =>
       withTimeout(adapter.searchSongs(credential, keyword, limit), SEARCH_TIMEOUT_MS),
     createPlaylist: (name) =>

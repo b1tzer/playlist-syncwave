@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- Spotify Client ID 已填入（Playlist-SyncWave 应用，2026-12-10 注册，回调 `http://127.0.0.1:8898/callback`）；同步到 Spotify 时 query 带合法 ISRC 先做 `isrc:` 精确搜索，候选 ISRC 大小写/分隔符不敏感一致才命中，无命中或搜索失败回落标题+歌手流程
+
 ### 修复
 
 - Spotify `isrc` 此前被 `IDENTIFIER_KEYS` 白名单丢弃，现透传入库并参与导出
@@ -18,6 +22,7 @@
 ### 测试
 
 - 新增 38 项测试（导入落库端到端、平台标识映射、IPC 批量删除、`CoverImage`、`SongList` 多选与批量删除、`LocalPlaylistPanel` 右键菜单、菜单禁用态），总数 704 项
+- 新增 14 项测试（ISRC 归一化/比对、Spotify `isrc:` 透传与 Client ID 配置、同步引擎 ISRC 命中/回落/误判防护），总数 754 项
 
 ## [0.2.0] - 2026-11-27
 

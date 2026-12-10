@@ -14,6 +14,12 @@ export interface MappingHit {
 export interface SyncTarget {
   /** 搜索候选歌曲 */
   searchSongs(keyword: string, limit?: number): Promise<PlatformSong[]>;
+  /**
+   * 目标平台搜索是否支持 `isrc:` 精确查询（如 Spotify）。
+   * 置 true 时引擎先用 query.isrc 试一次精确搜索，命中才算数，
+   * 无命中回落到现有标题+歌手流程；不置则行为与原来完全一致。
+   */
+  supportsIsrcSearch?: boolean;
   /** 创建歌单，返回新歌单 ID */
   createPlaylist(name: string): Promise<string>;
   /** 批量添加歌曲 */

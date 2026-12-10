@@ -238,3 +238,34 @@ describe('SpotifyAdapter — 官方 Web API', () => {
     });
   });
 });
+
+describe('SpotifyAdapter — Client ID 配置与 isrc: 搜索透传', () => {
+  it('webLoginPrepare：Client ID 已填入，不再报未配置，授权 URL 带正确参数', async () => {
+    const adapter = new SpotifyAdapter(
+      makeHandler(() => json({})).handler,
+      {},
+    );
+    const { url, redirectUri } = await adapter.webLoginPrepare();
+    const parsed = new URL(url);
+    expect(parsed.origin + parsed.pathname).toBe('https://accounts.spotify.com/authorize');
+    expect(parsed.searchParams.get('client_id')).toBe('3b825766d9d941ca9c859693b065062d');
+    expect(parsed.searchParams.get('redirect_uri')).toBe('http://127.0.0.1:8898/callback');
+    expect(parsed.searchParams.get('response_type')).toBe('code');
+    expect(parsed.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(redirectUri).toBe('http://127.0.0.1:8898/callback');
+  });
+
+  it('搜索：isrc: 关键词原样透传给 /v1/search，不二次改写', async () => {
+    const { handler, calls } = makeHandler((_method, url) => {
+      expect(url.pathname).toBe('/v1/search');
+      expect(url.searchParams.get('q')).toBe('isrc:TWA531234567');
+      expect(url.searchParams.get('type')).toBe('track');
+      return json({ tracks: { items: [TRACK] } });
+    });
+    const adapter = new SpotifyAdapter(handler, {});
+    const songs = await adapter.searchSongs(credential(), 'isrc:TWA531234567', 10);
+    expect(songs).toHaveLength(1);
+    expect(songs[0].identifiers?.isrc).toBe('TWA531234567');
+    expect(calls).toHaveLength(1);
+  });
+});

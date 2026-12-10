@@ -79,7 +79,11 @@ export function usePlaylistSync(args: UsePlaylistSyncArgs) {
                   const key = songDupKey(s);
                   if (seen.has(key)) continue;
                   seen.add(key);
-                  queries.push({ title: s.title, artist: s.artist });
+                  queries.push({
+                    title: s.title,
+                    artist: s.artist,
+                    isrc: s.identifiers?.isrc,
+                  });
                 }
                 if (queries.length === 0) {
                   skippedEmpty += 1;

@@ -1,5 +1,6 @@
 import { findBestMatch, normalize } from '@core/matcher/matchSong';
 import { classifyCandidates } from '@core/matcher/exactMatch';
+import { isrcMatches, normalizeIsrc } from '@core/matcher/isrc';
 import { SYNC_TUNING_DEFAULTS } from '@core/sync/tuning';
 import { createLogger, errorMessage } from '@core/logging';
 import type { MatchQuery } from '@core/models/match';
@@ -193,7 +194,41 @@ export async function planSync(
       return task;
     };
 
-    for (const attempt of attempts) {
+    // ISRC 精确搜索（仅支持 isrc: 的目标，如 Spotify）：query 带合法 ISRC 时先搜一次，
+    // 候选的 identifiers.isrc 与查询 ISRC 大小写/分隔符不敏感一致才算精确命中；
+    // 无命中或搜索失败时回落到现有标题+歌手流程。此次搜索计入同一预算/限速/重试，
+    // 不绕过限流。候选 ISRC 不一致时绝不按标题误判为精确命中。
+    const queryIsrc = target.supportsIsrcSearch ? normalizeIsrc(query.isrc) : undefined;
+    if (queryIsrc !== undefined && settled === null && searchCount < budget) {
+      const isrcCandidates = await searchKeyword(`isrc:${queryIsrc}`);
+      if (isrcCandidates !== null) {
+        const exact = isrcCandidates.find((c) => isrcMatches(c.identifiers?.isrc, queryIsrc));
+        if (exact) {
+          settled = {
+            type: 'matched',
+            songId: exact.id,
+            matchedSong: { title: exact.title, artist: exact.artist, album: exact.album },
+          };
+          if (genre === undefined) genre = exact.genre;
+          log.debug('plan.isrc-hit', 'ISRC 精确命中', {
+            title: query.title,
+            artist: query.artist,
+            songId: exact.id,
+          });
+        } else {
+          log.debug('plan.isrc-miss', 'ISRC 无精确命中，回落标题+歌手搜索', {
+            title: query.title,
+            artist: query.artist,
+          });
+        }
+      } else {
+        // ISRC 搜索本身失败：不因此定性整首失败，清掉错误记号，
+        // 由回落的标题+歌手搜索重新判定（成功无结果记 no-match，再失败才记 search-failed）
+        lastError = null;
+      }
+    }
+
+    if (settled === null) for (const attempt of attempts) {
       if (searchCount >= budget) {
         log.warn('plan.budget-exhausted', '单曲搜索预算用尽', {
           title: query.title,

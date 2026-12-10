@@ -25,9 +25,10 @@ const song = (id: string, title: string, artist: string, genre?: string): Platfo
 
 function makeTarget(
   index: Record<string, PlatformSong[]>,
-  options: { createError?: boolean; addError?: boolean } = {},
+  options: { createError?: boolean; addError?: boolean; supportsIsrcSearch?: boolean } = {},
 ): SyncTarget {
   return {
+    ...(options.supportsIsrcSearch ? { supportsIsrcSearch: true } : {}),
     searchSongs: vi.fn(async (keyword: string) => index[keyword] ?? []),
     createPlaylist: vi.fn(async (name: string) => {
       if (options.createError) throw new Error('建单失败');
@@ -1108,5 +1109,156 @@ describe('同名歌单检测与命名建议（建单前冲突提示）', () => {
 
   it('suggestNewPlaylistName：空名回退未命名歌单', () => {
     expect(suggestNewPlaylistName('  ', ['未命名歌单'])).toBe('未命名歌单(2)');
+  });
+});
+
+describe('planSync — ISRC 精确搜索（仅支持 isrc: 的目标）', () => {
+  const isrcSong = (
+    id: string,
+    title: string,
+    artist: string,
+    isrc?: string,
+  ): PlatformSong => ({
+    id,
+    title,
+    artist,
+    ...(isrc ? { identifiers: { isrc } } : {}),
+  });
+
+  it('ISRC 命中：标题搜索无结果时仍精确匹配，不走标题+歌手流程', async () => {
+    const target = makeTarget(
+      {
+        'isrc:TWA531234567': [isrcSong('sp-1', '晴天', '周杰伦', 'TWA531234567')],
+      },
+      { supportsIsrcSearch: true },
+    );
+    const report = await run(
+      [{ title: '晴天', artist: '周杰伦', isrc: 'TWA531234567' }],
+      'x',
+      target,
+    );
+    expect(report.matched).toBe(1);
+    expect(report.added).toBe(1);
+    expect(target.addSongs).toHaveBeenCalledWith('pl-x', ['sp-1']);
+    // 只发了 isrc: 搜索，没发标题搜索
+    const keywords = (target.searchSongs as ReturnType<typeof vi.fn>).mock.calls.map(
+      (c) => c[0] as string,
+    );
+    expect(keywords).toEqual(['isrc:TWA531234567']);
+  });
+
+  it('ISRC 无命中回落：候选 ISRC 不一致时不误判，标题+歌手搜索接管', async () => {
+    const target = makeTarget(
+      {
+        'isrc:TWA531234567': [isrcSong('sp-wrong', '晴天', '周杰伦', 'USRC17607839')],
+        '晴天 周杰伦': [isrcSong('sp-1', '晴天', '周杰伦', 'TWA531234567')],
+        晴天: [isrcSong('sp-1', '晴天', '周杰伦', 'TWA531234567')],
+      },
+      { supportsIsrcSearch: true },
+    );
+    const report = await run(
+      [{ title: '晴天', artist: '周杰伦', isrc: 'TWA531234567' }],
+      'x',
+      target,
+    );
+    expect(report.matched).toBe(1);
+    // 写入的是标题搜索命中的那首，不是 ISRC 不一致的候选
+    expect(target.addSongs).toHaveBeenCalledWith('pl-x', ['sp-1']);
+  });
+
+  it('候选 ISRC 不一致且标题搜索无结果 → no-match，不把标题相同者误判为精确命中', async () => {
+    const target = makeTarget(
+      {
+        'isrc:TWA531234567': [isrcSong('sp-wrong', '晴天', '周杰伦', 'USRC17607839')],
+      },
+      { supportsIsrcSearch: true },
+    );
+    const report = await run(
+      [{ title: '晴天', artist: '周杰伦', isrc: 'TWA531234567' }],
+      'x',
+      target,
+    );
+    expect(report.matched).toBe(0);
+    expect(report.added).toBe(0);
+    expect(report.failed).toHaveLength(1);
+    expect(report.failed[0].reason).toBe('no-match');
+  });
+
+  it('ISRC 搜索失败时回落标题搜索，不定性为整首失败', async () => {
+    const target = makeTarget(
+      {
+        '晴天 周杰伦': [song('1', '晴天', '周杰伦')],
+        晴天: [song('1', '晴天', '周杰伦')],
+      },
+      { supportsIsrcSearch: true },
+    );
+    target.searchSongs = vi.fn(async (keyword: string) => {
+      if (keyword.startsWith('isrc:')) throw new SearchError('网络错误', true, false);
+      return keyword === '晴天 周杰伦' || keyword === '晴天'
+        ? [song('1', '晴天', '周杰伦')]
+        : [];
+    });
+    const report = await run(
+      [{ title: '晴天', artist: '周杰伦', isrc: 'TWA531234567' }],
+      'x',
+      target,
+      { searchRetries: 0 },
+    );
+    expect(report.matched).toBe(1);
+    expect(report.added).toBe(1);
+    expect(report.failed).toHaveLength(0);
+  });
+
+  it('目标不支持 isrc: 时不发 isrc: 搜索，行为与原来一致', async () => {
+    const target = makeTarget({
+      '晴天 周杰伦': [song('1', '晴天', '周杰伦')],
+      晴天: [song('1', '晴天', '周杰伦')],
+    });
+    const report = await run(
+      [{ title: '晴天', artist: '周杰伦', isrc: 'TWA531234567' }],
+      'x',
+      target,
+    );
+    expect(report.matched).toBe(1);
+    const keywords = (target.searchSongs as ReturnType<typeof vi.fn>).mock.calls.map(
+      (c) => c[0] as string,
+    );
+    expect(keywords.every((k) => !k.startsWith('isrc:'))).toBe(true);
+  });
+
+  it('ISRC 不合法时不发 isrc: 搜索，直接走标题+歌手流程', async () => {
+    const target = makeTarget(
+      {
+        '晴天 周杰伦': [song('1', '晴天', '周杰伦')],
+        晴天: [song('1', '晴天', '周杰伦')],
+      },
+      { supportsIsrcSearch: true },
+    );
+    const report = await run(
+      [{ title: '晴天', artist: '周杰伦', isrc: 'not-an-isrc' }],
+      'x',
+      target,
+    );
+    expect(report.matched).toBe(1);
+    const keywords = (target.searchSongs as ReturnType<typeof vi.fn>).mock.calls.map(
+      (c) => c[0] as string,
+    );
+    expect(keywords.every((k) => !k.startsWith('isrc:'))).toBe(true);
+  });
+
+  it('ISRC 大小写/分隔符写法不同仍命中（归一化比对）', async () => {
+    const target = makeTarget(
+      {
+        'isrc:TWA531234567': [isrcSong('sp-1', '晴天', '周杰伦', 'twa53-12-34567')],
+      },
+      { supportsIsrcSearch: true },
+    );
+    const report = await run(
+      [{ title: '晴天', artist: '周杰伦', isrc: 'TWA531234567' }],
+      'x',
+      target,
+    );
+    expect(report.matched).toBe(1);
+    expect(target.addSongs).toHaveBeenCalledWith('pl-x', ['sp-1']);
   });
 });
